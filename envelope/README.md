@@ -1,4 +1,4 @@
-# Envelope – zero-based budget
+# EveryMVR – give every rufiyaa a job
 
 A phone-first, Dave Ramsey–style budget: give every rufiyaa a job, paste bank SMS to log spending, and follow the Baby Steps and debt snowball.
 

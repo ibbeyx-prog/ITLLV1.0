@@ -577,7 +577,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `envelope-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `everymvr-backup-${new Date().toISOString().slice(0, 10)}.json`
     a.click()
     URL.revokeObjectURL(a.href)
   }
@@ -588,7 +588,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
       if (j.app !== 'envelope' || !j.months) throw new Error()
       if (!confirm('Replace everything on this phone with the backup?')) return
       setData({ ...structuredClone(STARTER), ...j }); say('Backup restored')
-    } catch { say('That file is not an Envelope backup') }
+    } catch { say('That file is not an EveryMVR backup') }
     e.target.value = ''
   }
 
