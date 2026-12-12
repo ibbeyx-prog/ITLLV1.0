@@ -1,0 +1,6 @@
+{
+  "installCommand": "npm install --prefix envelope",
+  "buildCommand": "npm run build --prefix envelope",
+  "outputDirectory": "envelope/dist",
+  "framework": null
+}

@@ -32,6 +32,15 @@ export function useStore() {
   return [data, setData]
 }
 
+// Today's date in the phone's own time zone (toISOString would use UTC and give
+// yesterday's date between midnight and 5 am in the Maldives).
+export const today = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+// Rough MVR rates for card charges in other currencies. The SMS gives the foreign
+// amount only, so the app estimates and asks you to check the statement.
+export const FX_TO_MVR = { USD: 15.42 }
+
 export const uid = () => Math.random().toString(36).slice(2, 10)
 export const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 export const shiftMonth = (key, n) => {
@@ -58,6 +67,10 @@ export const fmt = (n) =>
   (n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const fmt0 = (n) => Math.round(n ?? 0).toLocaleString('en-US')
 
+// Bills are paid once a month (rent, utilities, loans…); everything else is everyday spending.
+const BILL_WORDS = /rent|water|electric|loan|kids school|school fee|tuition|internet|subscription|insurance|^gas$/i
+export const isBill = (c) => (c.kind ? c.kind === 'bill' : BILL_WORDS.test(c.name))
+
 export function monthSummary(data, key) {
   const plan = data.months[key] || { income: 0, categories: [] }
   const txs = data.transactions.filter((t) => t.date?.startsWith(key))
@@ -65,15 +78,28 @@ export function monthSummary(data, key) {
   for (const t of txs) spentBy[t.category] = (spentBy[t.category] || 0) + t.amount
   const cats = plan.categories.map((c) => {
     const spent = spentBy[c.name] || 0
-    return { ...c, spent, left: c.budget - spent }
+    return { ...c, spent, left: c.budget - spent, bill: isBill(c) }
   })
   // spending in categories that aren't in the plan
   for (const [name, spent] of Object.entries(spentBy)) {
-    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true })
+    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true, bill: false })
   }
   const budgeted = plan.categories.reduce((s, c) => s + (Number(c.budget) || 0), 0)
   const spent = txs.reduce((s, t) => s + t.amount, 0)
+  // "Safe to spend today": what's left in everyday envelopes, spread over the days left.
+  const nowKey = monthKey()
+  const everyday = cats.filter((c) => !c.bill)
+  const everydayNames = new Set(everyday.map((c) => c.name))
+  const t0 = today()
+  const spentToday = key === nowKey ? txs.filter((t) => t.date === t0 && everydayNames.has(t.category)).reduce((a, t) => a + t.amount, 0) : 0
+  const everydayLeft = everyday.reduce((a, c) => a + Math.max(0, c.left), 0)
+  const everydayBudget = everyday.reduce((a, c) => a + (Number(c.budget) || 0), 0)
+  const dl = daysLeft(key)
+  const allowance = key === nowKey ? (dl > 0 ? (everydayLeft + spentToday) / dl : 0) : key > nowKey ? everydayBudget / daysInMonth(key) : 0
+  const daily = { when: key === nowKey ? 'now' : key > nowKey ? 'future' : 'past', allowance, spentToday, safe: allowance - spentToday, everydayLeft }
+
   return {
+    daily,
     plan,
     txs,
     cats,

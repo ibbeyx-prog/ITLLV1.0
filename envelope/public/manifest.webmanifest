@@ -1,6 +1,6 @@
 {
-  "name": "Envelope \u2013 zero-based budget",
-  "short_name": "Envelope",
+  "name": "EveryMVR – give every rufiyaa a job",
+  "short_name": "EveryMVR",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f3f9f8",
@@ -12,5 +12,13 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "sms"
+    }
+  }
 }
