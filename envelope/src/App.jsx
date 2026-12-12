@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  useStore, uid, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
+  useStore, uid, today, FX_TO_MVR, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
 } from './store.js'
 import { parseSms, parseManual } from './sms.js'
 
@@ -19,12 +19,28 @@ export default function App() {
   })
   const [tab, setTab] = useState('budget')
   const [adding, setAdding] = useState(false)
+  const [prefill, setPrefill] = useState('')
+  // Opened from an iPhone Shortcut or the Android share sheet: ?sms=<bank message>
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const sms = q.get('sms') || q.get('text')
+    if (sms) {
+      setPrefill(sms)
+      setAdding(true)
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+  }, [])
   const [editing, setEditing] = useState(null) // category name, or '' for new
   const [viewing, setViewing] = useState(null) // category whose details are open
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState(null) // { msg, action? }
   const s = useMemo(() => monthSummary(data, month), [data, month])
 
-  const say = (msg) => { setToast(msg); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 2600) }
+  const timer = useRef(null)
+  const say = (msg, action) => {
+    setToast({ msg, action })
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setToast(null), action ? 6000 : 2600)
+  }
 
   const updatePlan = (fn) =>
     setData((d) => {
@@ -60,7 +76,7 @@ export default function App() {
         </div>
       </nav>
 
-      {adding && <AddSheet data={data} setData={setData} month={month} onClose={() => setAdding(false)} say={say} />}
+      {adding && <AddSheet data={data} setData={setData} month={month} initialText={prefill} onClose={() => { setAdding(false); setPrefill('') }} say={say} />}
       {viewing !== null && (
         <CategorySheet
           name={viewing}
@@ -76,8 +92,16 @@ export default function App() {
         <EditSheet name={editing} month={month} s={s} updatePlan={updatePlan} setData={setData} onClose={() => setEditing(null)} say={say} />
       )}
       {toast && (
-        <div role="status" className="fixed inset-x-0 bottom-24 z-50 mx-auto w-fit max-w-[90%] rounded-full bg-ink px-4 py-2 text-sm text-white">
-          {toast}
+        <div role="status" className="fixed inset-x-0 bottom-24 z-50 mx-auto flex w-fit max-w-[90%] items-center gap-3 rounded-full bg-ink py-2 pr-2 pl-4 text-sm text-white">
+          <span>{toast.msg}</span>
+          {toast.action ? (
+            <button
+              className="rounded-full bg-white/15 px-3 py-1 font-bold"
+              onClick={() => { toast.action.fn(); setToast(null) }}
+            >
+              {toast.action.label}
+            </button>
+          ) : <span className="pr-2" />}
         </div>
       )}
     </div>
@@ -101,15 +125,35 @@ function TabBtn({ t, tab, setTab }) {
 /* ---------- header: the one bold moment ---------- */
 function Header({ month, setMonth, s }) {
   const dl = daysLeft(month)
-  const leftToSpend = s.cats.reduce((a, c) => a + Math.max(0, c.left), 0)
+  const d = s.daily
+  const hasPlan = s.plan.categories.length > 0
   const status =
-    s.plan.categories.length === 0
+    !hasPlan
       ? { text: 'No plan yet for this month', cls: 'text-ink-soft' }
       : Math.abs(s.unassigned) < 0.005
         ? { text: 'Every rufiyaa has a job', cls: 'text-reef' }
         : s.unassigned > 0
           ? { text: `MVR ${fmt(s.unassigned)} still needs a job`, cls: 'text-sun' }
           : { text: `Plan is MVR ${fmt(-s.unassigned)} over income`, cls: 'text-coral' }
+
+  let label, big, sub, bigCls = ''
+  if (!hasPlan) {
+    label = 'Safe to spend today'; big = 0; sub = 'Plan this month to see your daily number.'
+  } else if (d.when === 'past') {
+    label = `Spent in ${monthLabel(month)}`; big = s.spent
+    sub = `of ${fmt0(s.income)} income · ${fmt0(Math.max(0, s.income - s.spent))} not spent`
+  } else if (d.when === 'future') {
+    label = 'Daily allowance'; big = d.allowance
+    sub = 'for everyday spending once this month starts'
+  } else if (d.safe >= 0) {
+    label = 'Safe to spend today'; big = d.safe
+    sub = d.spentToday ? `${fmt0(d.spentToday)} spent so far of ${fmt0(d.allowance)} for today` : 'Nothing spent yet today'
+  } else {
+    label = 'Over today’s allowance by'; big = -d.safe; bigCls = 'text-coral'
+    const tomorrow = dl > 1 ? (d.everydayLeft) / (dl - 1) : 0
+    sub = dl > 1 ? `Tomorrow's allowance drops to ${fmt0(tomorrow)}` : 'Last day of the month'
+  }
+
   return (
     <header className="px-4 pt-[max(env(safe-area-inset-top),16px)]">
       <div className="flex items-center justify-between">
@@ -118,13 +162,14 @@ function Header({ month, setMonth, s }) {
         <button aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))} className="h-10 w-10 rounded-full text-xl text-ink-soft">›</button>
       </div>
       <div className="mt-4 mb-6">
-        <p className="text-[15px] text-ink-soft">Left in your envelopes</p>
-        <p className="num font-display text-[56px] leading-none font-bold tracking-tight">
-          <span className="mr-1 align-top text-[20px] font-medium text-ink-soft">MVR</span>{fmt0(leftToSpend)}
+        <p className="text-[15px] text-ink-soft">{label}</p>
+        <p className={`num font-display text-[56px] leading-none font-bold tracking-tight ${bigCls}`}>
+          <span className="mr-1 align-top text-[20px] font-medium text-ink-soft">MVR</span>{fmt0(big)}
         </p>
-        <p className="mt-2 text-[15px]">
+        <p className="num mt-1 text-[14px] text-ink-soft">{sub}</p>
+        <p className="mt-3 text-[14px]">
           <span className={`font-bold ${status.cls}`}>{status.text}</span>
-          {dl > 0 && s.plan.categories.length > 0 && <span className="text-ink-soft"> · {dl} {dl === 1 ? 'day' : 'days'} left</span>}
+          {hasPlan && d.when === 'now' && <span className="text-ink-soft"> · {fmt0(d.everydayLeft)} left for everyday · {dl} {dl === 1 ? 'day' : 'days'}</span>}
         </p>
       </div>
     </header>
@@ -133,6 +178,7 @@ function Header({ month, setMonth, s }) {
 
 /* ---------- budget ---------- */
 function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
+  const [showPaid, setShowPaid] = useState(false)
   const prevKey = useMemo(() => {
     const keys = Object.keys(data.months).filter((k) => k < month && data.months[k].categories.length).sort()
     return keys[keys.length - 1]
@@ -164,41 +210,41 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
   }
 
   const dl = daysLeft(month)
+  const urgency = (c) => (c.left < -0.005 ? -1 : c.budget > 0 && c.left <= 0.005 ? 3 : c.budget > 0 ? Math.max(0, c.left) / c.budget : 2)
+  const everyday = s.cats.filter((c) => !c.bill).sort((x, y) => urgency(x) - urgency(y))
+  const bills = s.cats.filter((c) => c.bill)
+  const paid = bills.filter((c) => c.budget > 0 && c.left <= 0.005)
+  const unpaid = bills.filter((c) => !paid.includes(c))
   return (
     <section>
+      <h2 className="mb-2 flex items-baseline justify-between">
+        <span className="font-display text-lg font-bold">Everyday</span>
+        <span className="text-[13px] text-ink-soft">running out first</span>
+      </h2>
       <ul className="flex flex-col gap-2">
-        {s.cats.map((c) => {
-          const share = c.budget > 0 ? Math.max(0, c.left) / c.budget : 0
-          const over = c.left < -0.005
-          const done = !over && c.budget > 0 && Math.abs(c.left) < 0.005
-          const low = !over && !done && c.budget > 0 && share < 0.15
-          const perDay = dl > 0 && c.left > 0 && /grocer|food|petrol|fuel|interval/i.test(c.name) ? c.left / dl : null
-          return (
-            <li key={c.name}>
-              <button
-                onClick={() => onOpen(c.name)}
-                style={{ '--level': `${Math.round(share * 100)}%` }}
-                className={`tank ${over ? 'over' : low ? 'low' : ''} flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-left`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-bold">{c.name}{c.unplanned && <span className="ml-2 text-xs font-normal text-coral">not in plan</span>}</span>
-                  <span className="num block text-[13px] text-ink-soft">
-                    {fmt0(c.spent)} of {fmt0(c.budget)} spent{perDay ? ` · ${fmt0(perDay)}/day` : ''}
-                  </span>
-                </span>
-                {done ? (
-                  <span className="text-right text-[14px] font-bold text-ink-soft">Done ✓</span>
-                ) : (
-                  <span className={`num text-right font-display text-lg font-bold ${over ? 'text-coral' : low ? 'text-[#9a6a00]' : ''}`}>
-                    {over ? '−' : ''}{fmt(Math.abs(c.left))}
-                    <span className="block text-[11px] font-normal text-ink-soft">{over ? 'over' : 'left'}</span>
-                  </span>
-                )}
-              </button>
-            </li>
-          )
-        })}
+        {everyday.map((c) => <Envelope key={c.name} c={c} dl={dl} onOpen={onOpen} />)}
       </ul>
+
+      {bills.length > 0 && (
+        <>
+          <h2 className="mt-6 mb-2 flex items-baseline justify-between">
+            <span className="font-display text-lg font-bold">Bills</span>
+            <span className="num text-[13px] text-ink-soft">{paid.length} of {bills.length} paid</span>
+          </h2>
+          <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
+            {unpaid.map((c) => <BillRow key={c.name} c={c} onOpen={onOpen} />)}
+            {showPaid && paid.map((c) => <BillRow key={c.name} c={c} onOpen={onOpen} />)}
+            {paid.length > 0 && (
+              <li>
+                <button onClick={() => setShowPaid(!showPaid)} className="w-full px-4 py-2.5 text-left text-[14px] text-ink-soft" aria-expanded={showPaid}>
+                  {showPaid ? 'Hide paid bills' : `Show ${paid.length} paid ${paid.length === 1 ? 'bill' : 'bills'} ✓`}
+                </button>
+              </li>
+            )}
+          </ul>
+        </>
+      )}
+
       <button onClick={() => onEdit('')} className="mt-3 w-full rounded-2xl border border-dashed border-line py-3 text-ink-soft">
         Add a category
       </button>
@@ -210,6 +256,60 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
     </section>
   )
 }
+function Envelope({ c, dl, onOpen }) {
+  const share = c.budget > 0 ? Math.max(0, c.left) / c.budget : 0
+  const over = c.left < -0.005
+  const done = !over && c.budget > 0 && Math.abs(c.left) < 0.005
+  const low = !over && !done && c.budget > 0 && share < 0.15
+  const perDay = dl > 0 && c.left > 0 ? c.left / dl : null
+  return (
+    <li>
+      <button
+        onClick={() => onOpen(c.name)}
+        style={{ '--level': `${Math.round(share * 100)}%` }}
+        className={`tank ${over ? 'over' : low ? 'low' : ''} flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-left`}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-bold">{c.name}{c.unplanned && <span className="ml-2 text-xs font-normal text-coral">not in plan</span>}</span>
+          <span className="num block text-[13px] text-ink-soft">
+            {fmt0(c.spent)} of {fmt0(c.budget)} spent{perDay ? ` · ${fmt0(perDay)}/day` : ''}
+          </span>
+        </span>
+        {done ? (
+          <span className="text-right text-[14px] font-bold text-ink-soft">Done ✓</span>
+        ) : (
+          <span className={`num text-right font-display text-lg font-bold ${over ? 'text-coral' : low ? 'text-[#9a6a00]' : ''}`}>
+            {over ? '−' : ''}{fmt(Math.abs(c.left))}
+            <span className="block text-[11px] font-normal text-ink-soft">{over ? 'over' : 'left'}</span>
+          </span>
+        )}
+      </button>
+    </li>
+  )
+}
+
+function BillRow({ c, onOpen }) {
+  const over = c.left < -0.005
+  const isPaid = c.budget > 0 && !over && c.left <= 0.005
+  const partly = !isPaid && c.spent > 0
+  return (
+    <li>
+      <button onClick={() => onOpen(c.name)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+        <span aria-hidden className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[13px] ${isPaid || over ? 'border-reef bg-reef text-white' : 'border-line'}`}>
+          {isPaid || over ? '✓' : ''}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate ${isPaid ? 'text-ink-soft' : 'font-bold'}`}>{c.name}</span>
+          {partly && <span className="num block text-[12px] text-ink-soft">{fmt0(c.spent)} paid so far</span>}
+        </span>
+        <span className={`num text-right text-[14px] ${over ? 'font-bold text-coral' : isPaid ? 'text-ink-soft' : 'font-bold'}`}>
+          {over ? `${fmt(-c.left)} over` : isPaid ? `${fmt0(c.budget)} paid` : `${fmt(c.left)} due`}
+        </span>
+      </button>
+    </li>
+  )
+}
+
 const Stat = ({ label, value }) => (
   <div className="rounded-xl bg-white/60 py-2">
     <dt className="text-ink-soft">{label}</dt>
@@ -223,6 +323,7 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
   const cat = s.cats.find((c) => c.name === name) || { name: '', budget: 0, spent: 0, left: 0 }
   const [n, setN] = useState(cat.name)
   const [b, setB] = useState(String(cat.budget || ''))
+  const [bill, setBill] = useState(isNew ? false : !!cat.bill)
   const [moveAmt, setMoveAmt] = useState(cat.left < 0 ? String(Math.round(-cat.left * 100) / 100) : '')
   const others = s.plan.categories.filter((c) => c.name !== name)
   const [from, setFrom] = useState(() => {
@@ -230,14 +331,19 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
     return best?.name || ''
   })
 
+  const available = s.cats.find((c) => c.name === from)?.left ?? 0
+
   const save = () => {
     const budget = Number(b) || 0
     const newName = n.trim()
-    if (!newName) return
+    if (!newName) return say('Give the category a name')
+    const clash = s.plan.categories.find((c) => c.name !== name && c.name.toLowerCase() === newName.toLowerCase())
+    if (clash) return say(`${clash.name} already exists – pick another name or move money into it`)
     updatePlan((p) => {
       const i = p.categories.findIndex((c) => c.name === name)
-      if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget }
-      else p.categories.push({ name: newName, budget })
+      const kind = bill ? 'bill' : 'everyday'
+      if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget, kind }
+      else p.categories.push({ name: newName, budget, kind })
       return p
     })
     if (!isNew && newName !== name) {
@@ -252,8 +358,9 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
     onClose()
   }
   const move = () => {
-    const amt = Number(moveAmt)
-    if (!amt || !from) return
+    const amt = Math.round(Number(moveAmt) * 100) / 100
+    if (!amt || amt < 0 || !from) return say('Enter an amount to move')
+    if (amt > available + 0.004) return say(`${from} only has ${fmt(Math.max(0, available))} left to move`)
     updatePlan((p) => {
       p.categories = p.categories.map((c) =>
         c.name === from ? { ...c, budget: Math.round((c.budget - amt) * 100) / 100 }
@@ -271,6 +378,13 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
       <Field label="Budget for the month (MVR)">
         <input className="input num" inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} />
       </Field>
+      <label className="mb-3 flex items-center gap-3 rounded-xl bg-foam px-3 py-2.5">
+        <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={bill} onChange={(e) => setBill(e.target.checked)} />
+        <span>
+          <span className="block font-bold">This is a bill</span>
+          <span className="block text-[13px] text-ink-soft">Paid once a month, like rent or a loan. Bills aren't counted in “safe to spend today”.</span>
+        </span>
+      </label>
       <button onClick={save} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">{isNew ? 'Add category' : 'Save'}</button>
 
       {!isNew && others.length > 0 && (
@@ -286,7 +400,8 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
             </select>
             <input className="input num w-28" inputMode="decimal" placeholder="Amount" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} />
           </div>
-          <button onClick={move} className="mt-2 w-full rounded-xl border border-ink py-2.5 font-bold">Move money</button>
+          {from && <p className="num mt-1 text-[12px] text-ink-soft">You can move up to {fmt(Math.max(0, available))} from {from}.</p>}
+          <button onClick={move} disabled={available <= 0} className="mt-2 w-full rounded-xl border border-ink py-2.5 font-bold disabled:opacity-40">Move money</button>
         </div>
       )}
       {!isNew && <button onClick={remove} className="mt-4 w-full py-2 text-coral">Remove from this month</button>}
@@ -295,14 +410,21 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
 }
 
 /* ---------- add expense ---------- */
-function AddSheet({ data, setData, month, onClose, say }) {
+function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
   const plan = data.months[month] || { categories: [] }
   const catNames = plan.categories.map((c) => c.name)
   const [mode, setMode] = useState('sms')
   const [text, setText] = useState('')
+  const recent = useMemo(() => {
+    const counts = {}
+    const since = shiftMonth(month, -1)
+    data.transactions.forEach((t) => { if (t.date >= since && catNames.includes(t.category)) counts[t.category] = (counts[t.category] || 0) + 1 })
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([c]) => c)
+    return [...top, ...catNames.filter((c) => !top.includes(c))].slice(0, 6)
+  }, [data.transactions, month])
   const [lines, setLines] = useState([])
   const [warn, setWarn] = useState('')
-  const [manual, setManual] = useState({ amount: '', category: catNames[0] || '', merchant: '', date: new Date().toISOString().slice(0, 10) })
+  const [manual, setManual] = useState({ amount: '', category: '', merchant: '', date: today() })
 
   const guess = (merchant) => {
     const m = merchant.toLowerCase()
@@ -315,9 +437,34 @@ function AddSheet({ data, setData, month, onClose, say }) {
     setText(t)
     const { found, otp } = parseSms(t)
     const known = new Set(data.transactions.map((x) => `${x.ref}|${x.amount}`))
-    setLines(found.map((f) => ({ ...f, key: uid(), category: guess(f.merchant), dup: f.ref && known.has(`${f.ref}|${f.amount}`) })))
+    setLines(found.map((f) => {
+      const foreign = f.currency !== 'MVR'
+      const rate = FX_TO_MVR[f.currency]
+      const amount = foreign ? (rate ? Math.round(f.amount * rate * 100) / 100 : 0) : f.amount
+      return {
+        ...f,
+        key: uid(),
+        original: foreign ? `${f.currency} ${fmt(f.amount)}` : '',
+        rate: foreign ? rate || null : null,
+        amount,
+        category: guess(f.merchant),
+        dup: f.ref && (known.has(`${f.ref}|${amount}`) || (foreign && data.transactions.some((x) => x.ref === f.ref))),
+      }
+    }))
     setWarn(otp && !found.length ? 'That looks like a one-time password, not a payment. Only paste messages that say "was processed" – and never share OTPs.' : '')
   }
+  useEffect(() => { if (initialText) read(initialText) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pasteClipboard = async () => {
+    try {
+      const t = await navigator.clipboard.readText()
+      if (!t.trim()) return say('Your clipboard is empty – copy the bank SMS first')
+      read(t)
+    } catch {
+      say('Clipboard blocked – long-press the box and choose Paste')
+    }
+  }
+
   const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const split = (key) =>
     setLines((ls) => {
@@ -339,7 +486,7 @@ function AddSheet({ data, setData, month, onClose, say }) {
         merchantMap: map,
         transactions: [
           ...d.transactions,
-          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, merchant: l.merchant, amount: l.amount, ref: l.ref, note: l.split ? 'Split bill' : '' })),
+          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, merchant: l.merchant, amount: l.amount, ref: l.ref, note: [l.original, l.split && 'Split bill'].filter(Boolean).join(' · ') })),
         ],
       }
     })
@@ -348,7 +495,8 @@ function AddSheet({ data, setData, month, onClose, say }) {
   }
   const saveManual = () => {
     const amount = parseManual(String(manual.amount))
-    if (!amount || !manual.category) return
+    if (!amount) return say('Enter the amount')
+    if (!manual.category) return say('Pick a category')
     setData((d) => ({ ...d, transactions: [...d.transactions, { id: uid(), date: manual.date, category: manual.category, merchant: manual.merchant.trim(), amount, ref: null, note: 'Entered by hand' }] }))
     say(`Logged ${fmt(amount)} to ${manual.category}`)
     onClose()
@@ -358,16 +506,17 @@ function AddSheet({ data, setData, month, onClose, say }) {
   return (
     <Sheet title="Add expense" onClose={onClose}>
       <div className="mb-3 grid grid-cols-2 rounded-xl bg-foam p-1 text-sm">
-        {[['sms', 'Paste bank SMS'], ['manual', 'Type it in']].map(([id, label]) => (
+        {[['sms', 'From bank SMS'], ['manual', 'Type it in']].map(([id, label]) => (
           <button key={id} onClick={() => setMode(id)} className={`rounded-lg py-2 ${mode === id ? 'bg-white font-bold shadow-sm' : 'text-ink-soft'}`}>{label}</button>
         ))}
       </div>
 
       {mode === 'sms' ? (
         <>
+          <button onClick={pasteClipboard} className="mb-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Paste bank SMS</button>
           <textarea
-            className="input min-h-28"
-            placeholder="Paste one or more “Transaction from … was processed” messages"
+            className="input min-h-24"
+            placeholder="…or paste here. One or more “Transaction from … was processed” messages"
             value={text}
             onChange={(e) => read(e.target.value)}
           />
@@ -386,16 +535,18 @@ function AddSheet({ data, setData, month, onClose, say }) {
                     onChange={(e) => setLine(l.key, { amount: Number(e.target.value) || 0 })}
                   />
                 </div>
-                <p className="text-[12px] text-ink-soft">{l.date} {l.time}{l.currency !== 'MVR' ? ` · ${l.currency}` : ''}</p>
+                <p className="text-[12px] text-ink-soft">{l.date} {l.time}</p>
+                {l.original && (
+                  <p className="mt-1 rounded-md bg-[#fbe7bd] px-2 py-1 text-[12px]">
+                    Charged {l.original}. {l.rate ? `Estimated at ${l.rate} MVR each` : 'No rate known – type the MVR amount'}; check your statement and correct the amount if needed.
+                  </p>
+                )}
                 {l.dup ? (
                   <p className="mt-1 text-sm text-ink-soft">Already logged – it will be skipped.</p>
                 ) : (
-                  <div className="mt-2 flex gap-2">
-                    <select className="input flex-1" value={l.category} onChange={(e) => setLine(l.key, { category: e.target.value })} aria-label="Category">
-                      <option value="">Choose category…</option>
-                      {catNames.map((c) => <option key={c}>{c}</option>)}
-                    </select>
-                    <button onClick={() => split(l.key)} className="rounded-lg border border-line px-3 text-sm">Split</button>
+                  <div className="mt-2">
+                    <CategoryChips value={l.category} onChange={(v) => setLine(l.key, { category: v })} recent={recent} all={catNames} />
+                    <button onClick={() => split(l.key)} className="mt-2 text-[13px] font-bold text-reef">Split this bill across categories</button>
                   </div>
                 )}
               </li>
@@ -411,17 +562,50 @@ function AddSheet({ data, setData, month, onClose, say }) {
       ) : (
         <>
           <Field label="Amount (MVR)"><input className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
-          <Field label="Category">
-            <select className="input" value={manual.category} onChange={(e) => setManual({ ...manual, category: e.target.value })}>
-              {catNames.map((c) => <option key={c}>{c}</option>)}
-            </select>
-          </Field>
+          <div className="mb-3">
+            <span className="mb-1 block text-[13px] text-ink-soft">Category</span>
+            <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v })} recent={recent} all={catNames} />
+          </div>
           <Field label="Where (optional)"><input className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
           <Field label="Date"><input type="date" className="input" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} /></Field>
           <button onClick={saveManual} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Log expense</button>
         </>
       )}
     </Sheet>
+  )
+}
+
+/* ---------- category chips: most-used first, the rest behind "More" ---------- */
+function CategoryChips({ value, onChange, recent, all }) {
+  const [more, setMore] = useState(false)
+  const shown = value && !recent.includes(value) ? [...recent, value] : recent
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Category">
+        {shown.map((c) => (
+          <button
+            key={c}
+            role="radio"
+            aria-checked={value === c}
+            onClick={() => onChange(c)}
+            className={`rounded-full border px-3 py-1.5 text-[14px] ${value === c ? 'border-ink bg-ink text-white' : 'border-line bg-white'}`}
+          >
+            {c}
+          </button>
+        ))}
+        {all.length > shown.length && (
+          <button onClick={() => setMore(!more)} className="rounded-full border border-dashed border-line px-3 py-1.5 text-[14px] text-ink-soft" aria-expanded={more}>
+            {more ? 'Less' : 'More…'}
+          </button>
+        )}
+      </div>
+      {more && (
+        <select className="input mt-2" value={value} onChange={(e) => { onChange(e.target.value); setMore(false) }} aria-label="All categories">
+          <option value="">Choose category…</option>
+          {all.map((c) => <option key={c}>{c}</option>)}
+        </select>
+      )}
+    </div>
   )
 }
 
@@ -453,7 +637,10 @@ function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, sho
           </select>
           <button
             className="rounded-lg border border-coral px-3 text-sm text-coral"
-            onClick={() => { setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) })); say('Deleted') }}
+            onClick={() => {
+              setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) }))
+              say(`Deleted ${fmt(t.amount)}`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: [...d.transactions, t] })) })
+            }}
           >
             Delete
           </button>
@@ -589,7 +776,7 @@ function Steps({ data, setData, month, say }) {
     setData((d) => ({
       ...d,
       debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: Math.max(0, Math.round((x.balance - a) * 100) / 100) } : x)),
-      transactions: [...d.transactions, { id: uid(), date: new Date().toISOString().slice(0, 10), category: debt.name, merchant: 'Loan payment', amount: a, ref: null, note: '' }],
+      transactions: [...d.transactions, { id: uid(), date: today(), category: debt.name, merchant: 'Loan payment', amount: a, ref: null, note: '' }],
     }))
     say(`Paid ${fmt(a)} to ${debt.name}`)
   }
@@ -671,7 +858,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `everymvr-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `everymvr-backup-${today()}.json`
     a.click()
     URL.revokeObjectURL(a.href)
   }
@@ -701,6 +888,17 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
             <button className="rounded-xl bg-ink px-4 font-bold text-white" onClick={() => { setData((d) => ({ ...d, fund: { ...(d.fund || {}), saved: d.fund?.saved || 0, target: Number(target) || 0 } })); say('Goal saved') }}>Save</button>
           </div>
         </Field>
+      </div>
+
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <h2 className="font-display text-lg font-bold">Log from a bank SMS in one tap</h2>
+        <p className="mt-1 text-[14px] text-ink-soft">
+          Open this app with the message added to the link and the Add expense screen opens already filled in:
+        </p>
+        <p className="mt-2 rounded-lg bg-foam px-3 py-2 text-[13px] break-all">{window.location.origin}/?sms=<span className="text-ink-soft">[message text]</span></p>
+        <p className="mt-2 text-[14px] text-ink-soft">
+          iPhone: in Shortcuts, make an automation for messages containing “was processed” that opens this link with the message. Android: once installed, share an SMS to EveryMVR.
+        </p>
       </div>
 
       <div className="rounded-2xl border border-line bg-white p-4">
