@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   useStore, uid, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
 } from './store.js'
@@ -520,7 +520,7 @@ function Steps({ data, setData, month, say }) {
       <div className="rounded-2xl border border-line bg-white p-4">
         <h2 className="font-display text-lg font-bold">Starter emergency fund</h2>
         <p className="num text-ink-soft">{fmt0(fund.saved)} of {fmt0(fund.target)} saved</p>
-        <div className="mt-2 h-3 overflow-hidden rounded-full bg-foam"><div className="h-full rounded-full bg-reef" style={{ width: `${Math.min(100, (fund.saved / fund.target) * 100)}%` }} /></div>
+        <div className="mt-2 h-3 overflow-hidden rounded-full bg-foam"><div className="h-full rounded-full bg-reef" style={{ width: `${Math.min(100, fund.target > 0 ? (fund.saved / fund.target) * 100 : 0)}%` }} /></div>
         <div className="mt-3 flex gap-2">
           <input className="input num flex-1" inputMode="decimal" placeholder="Amount" value={amt} onChange={(e) => setAmt(e.target.value)} />
           <button onClick={addToFund} className="rounded-xl bg-ink px-4 font-bold text-white">Add</button>
@@ -565,6 +565,14 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
   const [income, setIncome] = useState(String(s.plan.income || ''))
   const [target, setTarget] = useState(String(data.fund?.target || 15000))
 
+  useEffect(() => {
+    setIncome(String(s.plan.income || ''))
+  }, [month, s.plan.income])
+
+  useEffect(() => {
+    setTarget(String(data.fund?.target ?? 15000))
+  }, [data.fund?.target])
+
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })
     const a = document.createElement('a')
@@ -579,7 +587,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
       const j = JSON.parse(await f.text())
       if (j.app !== 'envelope' || !j.months) throw new Error()
       if (!confirm('Replace everything on this phone with the backup?')) return
-      setData({ ...STARTER, ...j }); say('Backup restored')
+      setData({ ...structuredClone(STARTER), ...j }); say('Backup restored')
     } catch { say('That file is not an Envelope backup') }
     e.target.value = ''
   }
@@ -613,7 +621,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
 
       <button
         className="py-2 text-coral"
-        onClick={() => { if (confirm('Delete all budgets, expenses and debts on this device? This cannot be undone.')) { setData(STARTER); say('Everything deleted') } }}
+        onClick={() => { if (confirm('Delete all budgets, expenses and debts on this device? This cannot be undone.')) { setData(structuredClone(STARTER)); say('Everything deleted') } }}
       >
         Delete all data on this device
       </button>

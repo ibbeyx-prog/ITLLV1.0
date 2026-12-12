@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-single/
+.DS_Store
+Thumbs.db
+*.local
+.env
+.env.*
+.vercel
+npm-debug.log*

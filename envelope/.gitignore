@@ -1,2 +1,7 @@
 node_modules
 dist
+dist-single
+.vercel
+*.local
+.env
+.env.*
