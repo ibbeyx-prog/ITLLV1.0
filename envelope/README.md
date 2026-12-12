@@ -14,11 +14,16 @@ npm run dev
 
 ## Deploy to Vercel
 
-This app lives in the `envelope/` folder of the [ITLLV1.0](https://github.com/ibbeyx-prog/ITLLV1.0) repo.
+This app lives in the `envelope/` folder of the [ITLLV1.0](https://github.com/ibbeyx-prog/ITLLV1.0) repo. Deploy from the **repo root** (do not set Root Directory to `envelope`); root `vercel.json` already sets:
+
+- Install: `npm install --prefix envelope`
+- Build: `npm run build --prefix envelope`
+- Output: `envelope/dist`
+- Framework: none (`null`)
 
 1. On vercel.com: **Add New → Project → Import** the repo.
-2. Set **Root Directory** to `envelope` (required — the Vite app is not at the repo root).
-3. Keep the defaults (build `npm run build`, output `dist`).
+2. Leave **Root Directory** empty / repo root.
+3. Confirm the commands above (or rely on `vercel.json`).
 4. Open the `*.vercel.app` link on your phone and use **Add to Home Screen**.
 
 Or from this folder: `npx vercel --prod`.
