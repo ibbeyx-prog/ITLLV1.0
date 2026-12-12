@@ -25,6 +25,11 @@ Optional single-file build: `npm run build:single` (output in `envelope/dist-sin
 
 ## Deploy to Vercel
 
-Import this GitHub repo, then set **Root Directory** to `envelope`. Keep the Vite defaults (`npm run build`, output `dist`).
+Import this GitHub repo with **Root Directory** left at the repo root. Project settings come from root `vercel.json`:
+
+- Install: `npm install --prefix envelope`
+- Build: `npm run build --prefix envelope`
+- Output: `envelope/dist`
+- Framework: none (`null`)
 
 Or from the app folder: `cd envelope && npx vercel --prod`.
