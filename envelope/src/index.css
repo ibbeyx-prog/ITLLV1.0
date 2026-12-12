@@ -1,0 +1,43 @@
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0b3a40;
+  --color-ink-soft: #4d6b6f;
+  --color-reef: #138a8a;
+  --color-shallow: #cdeeea;
+  --color-foam: #f3f9f8;
+  --color-line: #d7e6e4;
+  --color-coral: #e0533d;
+  --color-sun: #e8a317;
+  --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-body: 'Atkinson Hyperlegible', system-ui, sans-serif;
+}
+
+html, body { background: var(--color-foam); color: var(--color-ink); font-family: var(--font-body); }
+body { -webkit-tap-highlight-color: transparent; }
+.num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-reef); outline-offset: 2px; border-radius: 6px; }
+
+/* the envelope "water level": remaining share of the budget */
+.tank { position: relative; overflow: hidden; isolation: isolate; }
+.tank::before {
+  content: ''; position: absolute; inset: 0 auto 0 0; z-index: -1;
+  width: var(--level, 0%);
+  background: var(--color-shallow);
+  transition: width 600ms cubic-bezier(.2,.8,.2,1);
+}
+.tank.low::before { background: #fbe7bd; }
+.tank.over::before { width: 100%; background: #fbdcd6; }
+@media (prefers-reduced-motion: reduce) { .tank::before { transition: none; } }
+
+.sheet-in { animation: sheet 220ms cubic-bezier(.2,.8,.2,1); }
+@keyframes sheet { from { transform: translateY(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+@media (prefers-reduced-motion: reduce) { .sheet-in { animation: none; } }
+
+input, select, textarea { font: inherit; color: inherit; }
+
+@layer components {
+  .input { display:block; width:100%; border:1px solid var(--color-line); background:#fff; border-radius:12px; padding:10px 12px; }
+  .input:focus { outline: 2px solid var(--color-reef); outline-offset: 0; border-color: transparent; }
+}

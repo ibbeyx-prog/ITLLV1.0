@@ -1,0 +1,649 @@
+import { useMemo, useRef, useState } from 'react'
+import {
+  useStore, uid, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
+} from './store.js'
+import { parseSms, parseManual } from './sms.js'
+
+const TABS = [
+  { id: 'budget', label: 'Budget' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'steps', label: 'Steps' },
+  { id: 'settings', label: 'Settings' },
+]
+
+export default function App() {
+  const [data, setData] = useStore()
+  const [month, setMonth] = useState(() => {
+    const cur = monthKey()
+    return cur
+  })
+  const [tab, setTab] = useState('budget')
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState(null) // category name, or '' for new
+  const [toast, setToast] = useState('')
+  const s = useMemo(() => monthSummary(data, month), [data, month])
+
+  const say = (msg) => { setToast(msg); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 2600) }
+
+  const updatePlan = (fn) =>
+    setData((d) => {
+      const plan = d.months[month] || { income: 0, categories: [] }
+      return { ...d, months: { ...d.months, [month]: fn({ ...plan, categories: [...plan.categories] }) } }
+    })
+
+  return (
+    <div className="mx-auto min-h-dvh max-w-[520px] pb-36">
+      <Header month={month} setMonth={setMonth} s={s} />
+
+      <main className="px-4">
+        {tab === 'budget' && (
+          <Budget data={data} month={month} s={s} updatePlan={updatePlan} onEdit={setEditing} say={say} />
+        )}
+        {tab === 'activity' && <Activity s={s} setData={setData} cats={s.plan.categories} say={say} />}
+        {tab === 'steps' && <Steps data={data} setData={setData} month={month} say={say} />}
+        {tab === 'settings' && <Settings data={data} setData={setData} month={month} s={s} updatePlan={updatePlan} say={say} />}
+      </main>
+
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex max-w-[520px] items-stretch">
+          {TABS.slice(0, 2).map((t) => <TabBtn key={t.id} t={t} tab={tab} setTab={setTab} />)}
+          <div className="flex flex-[1.4] items-center justify-center">
+            <button
+              onClick={() => setAdding(true)}
+              className="-mt-7 h-14 whitespace-nowrap rounded-full bg-ink px-5 font-display text-[15px] font-bold text-white shadow-[0_6px_18px_-6px_rgba(11,58,64,.6)] active:scale-95"
+            >
+              Add expense
+            </button>
+          </div>
+          {TABS.slice(2).map((t) => <TabBtn key={t.id} t={t} tab={tab} setTab={setTab} />)}
+        </div>
+      </nav>
+
+      {adding && <AddSheet data={data} setData={setData} month={month} onClose={() => setAdding(false)} say={say} />}
+      {editing !== null && (
+        <EditSheet name={editing} month={month} s={s} updatePlan={updatePlan} setData={setData} onClose={() => setEditing(null)} say={say} />
+      )}
+      {toast && (
+        <div role="status" className="fixed inset-x-0 bottom-24 z-50 mx-auto w-fit max-w-[90%] rounded-full bg-ink px-4 py-2 text-sm text-white">
+          {toast}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TabBtn({ t, tab, setTab }) {
+  const on = tab === t.id
+  return (
+    <button
+      onClick={() => setTab(t.id)}
+      aria-current={on ? 'page' : undefined}
+      className={`flex-1 py-3 text-[13px] ${on ? 'font-bold text-ink' : 'text-ink-soft'}`}
+    >
+      {t.label}
+      <span className={`mx-auto mt-1 block h-[3px] w-5 rounded-full ${on ? 'bg-reef' : 'bg-transparent'}`} />
+    </button>
+  )
+}
+
+/* ---------- header: the one bold moment ---------- */
+function Header({ month, setMonth, s }) {
+  const dl = daysLeft(month)
+  const leftToSpend = s.cats.reduce((a, c) => a + Math.max(0, c.left), 0)
+  const status =
+    s.plan.categories.length === 0
+      ? { text: 'No plan yet for this month', cls: 'text-ink-soft' }
+      : Math.abs(s.unassigned) < 0.005
+        ? { text: 'Every rufiyaa has a job', cls: 'text-reef' }
+        : s.unassigned > 0
+          ? { text: `MVR ${fmt(s.unassigned)} still needs a job`, cls: 'text-sun' }
+          : { text: `Plan is MVR ${fmt(-s.unassigned)} over income`, cls: 'text-coral' }
+  return (
+    <header className="px-4 pt-[max(env(safe-area-inset-top),16px)]">
+      <div className="flex items-center justify-between">
+        <button aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))} className="h-10 w-10 rounded-full text-xl text-ink-soft">‹</button>
+        <h1 className="font-display text-[17px] font-bold">{monthLabel(month)}</h1>
+        <button aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))} className="h-10 w-10 rounded-full text-xl text-ink-soft">›</button>
+      </div>
+      <div className="mt-4 mb-6">
+        <p className="text-[15px] text-ink-soft">Left in your envelopes</p>
+        <p className="num font-display text-[56px] leading-none font-bold tracking-tight">
+          <span className="mr-1 align-top text-[20px] font-medium text-ink-soft">MVR</span>{fmt0(leftToSpend)}
+        </p>
+        <p className="mt-2 text-[15px]">
+          <span className={`font-bold ${status.cls}`}>{status.text}</span>
+          {dl > 0 && s.plan.categories.length > 0 && <span className="text-ink-soft"> · {dl} {dl === 1 ? 'day' : 'days'} left</span>}
+        </p>
+      </div>
+    </header>
+  )
+}
+
+/* ---------- budget ---------- */
+function Budget({ data, month, s, updatePlan, onEdit, say }) {
+  const prevKey = useMemo(() => {
+    const keys = Object.keys(data.months).filter((k) => k < month && data.months[k].categories.length).sort()
+    return keys[keys.length - 1]
+  }, [data.months, month])
+
+  if (s.plan.categories.length === 0) {
+    return (
+      <section className="rounded-2xl border border-line bg-white p-5">
+        <h2 className="font-display text-xl font-bold">Plan {monthLabel(month)} before it starts</h2>
+        <p className="mt-2 text-ink-soft">Zero-based budgeting: give every rufiyaa of income a job, so income minus the plan is 0.</p>
+        <div className="mt-4 flex flex-col gap-2">
+          {prevKey && (
+            <button
+              className="rounded-xl bg-ink px-4 py-3 font-bold text-white"
+              onClick={() => { updatePlan(() => structuredClone(data.months[prevKey])); say(`Copied ${monthLabel(prevKey)}'s plan`) }}
+            >
+              Copy {monthLabel(prevKey)}'s plan
+            </button>
+          )}
+          <button
+            className="rounded-xl border border-line px-4 py-3 font-bold"
+            onClick={() => updatePlan((p) => ({ ...p, categories: STARTER_CATEGORIES.map((c) => ({ ...c })) }))}
+          >
+            Start from a basic list
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  const dl = daysLeft(month)
+  return (
+    <section>
+      <ul className="flex flex-col gap-2">
+        {s.cats.map((c) => {
+          const share = c.budget > 0 ? Math.max(0, c.left) / c.budget : 0
+          const over = c.left < -0.005
+          const done = !over && c.budget > 0 && Math.abs(c.left) < 0.005
+          const low = !over && !done && c.budget > 0 && share < 0.15
+          const perDay = dl > 0 && c.left > 0 && /grocer|food|petrol|fuel|interval/i.test(c.name) ? c.left / dl : null
+          return (
+            <li key={c.name}>
+              <button
+                onClick={() => onEdit(c.name)}
+                style={{ '--level': `${Math.round(share * 100)}%` }}
+                className={`tank ${over ? 'over' : low ? 'low' : ''} flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-left`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-bold">{c.name}{c.unplanned && <span className="ml-2 text-xs font-normal text-coral">not in plan</span>}</span>
+                  <span className="num block text-[13px] text-ink-soft">
+                    {fmt0(c.spent)} of {fmt0(c.budget)} spent{perDay ? ` · ${fmt0(perDay)}/day` : ''}
+                  </span>
+                </span>
+                {done ? (
+                  <span className="text-right text-[14px] font-bold text-ink-soft">Done ✓</span>
+                ) : (
+                  <span className={`num text-right font-display text-lg font-bold ${over ? 'text-coral' : low ? 'text-[#9a6a00]' : ''}`}>
+                    {over ? '−' : ''}{fmt(Math.abs(c.left))}
+                    <span className="block text-[11px] font-normal text-ink-soft">{over ? 'over' : 'left'}</span>
+                  </span>
+                )}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <button onClick={() => onEdit('')} className="mt-3 w-full rounded-2xl border border-dashed border-line py-3 text-ink-soft">
+        Add a category
+      </button>
+      <dl className="num mt-6 grid grid-cols-3 gap-2 text-center text-[13px]">
+        <Stat label="Income" value={s.income} />
+        <Stat label="Planned" value={s.budgeted} />
+        <Stat label="Spent" value={s.spent} />
+      </dl>
+    </section>
+  )
+}
+const Stat = ({ label, value }) => (
+  <div className="rounded-xl bg-white/60 py-2">
+    <dt className="text-ink-soft">{label}</dt>
+    <dd className="font-bold">{fmt0(value)}</dd>
+  </div>
+)
+
+/* ---------- edit / move money ---------- */
+function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
+  const isNew = name === ''
+  const cat = s.cats.find((c) => c.name === name) || { name: '', budget: 0, spent: 0, left: 0 }
+  const [n, setN] = useState(cat.name)
+  const [b, setB] = useState(String(cat.budget || ''))
+  const [moveAmt, setMoveAmt] = useState(cat.left < 0 ? String(Math.round(-cat.left * 100) / 100) : '')
+  const others = s.plan.categories.filter((c) => c.name !== name)
+  const [from, setFrom] = useState(() => {
+    const best = s.cats.filter((c) => c.name !== name && c.left > 0).sort((a, z) => z.left - a.left)[0]
+    return best?.name || ''
+  })
+
+  const save = () => {
+    const budget = Number(b) || 0
+    const newName = n.trim()
+    if (!newName) return
+    updatePlan((p) => {
+      const i = p.categories.findIndex((c) => c.name === name)
+      if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget }
+      else p.categories.push({ name: newName, budget })
+      return p
+    })
+    if (!isNew && newName !== name) {
+      setData((d) => ({ ...d, transactions: d.transactions.map((t) => (t.category === name && t.date.startsWith(month) ? { ...t, category: newName } : t)) }))
+    }
+    say(isNew ? `Added ${newName}` : 'Saved')
+    onClose()
+  }
+  const remove = () => {
+    updatePlan((p) => ({ ...p, categories: p.categories.filter((c) => c.name !== name) }))
+    say(`Removed ${name} from this month's plan`)
+    onClose()
+  }
+  const move = () => {
+    const amt = Number(moveAmt)
+    if (!amt || !from) return
+    updatePlan((p) => {
+      p.categories = p.categories.map((c) =>
+        c.name === from ? { ...c, budget: Math.round((c.budget - amt) * 100) / 100 }
+          : c.name === name ? { ...c, budget: Math.round((c.budget + amt) * 100) / 100 } : c)
+      if (!p.categories.find((c) => c.name === name)) p.categories.push({ name, budget: amt })
+      return p
+    })
+    say(`Moved ${fmt(amt)} from ${from} to ${name}`)
+    onClose()
+  }
+
+  return (
+    <Sheet title={isNew ? 'New category' : name} onClose={onClose}>
+      <Field label="Name"><input className="input" value={n} onChange={(e) => setN(e.target.value)} /></Field>
+      <Field label="Budget for the month (MVR)">
+        <input className="input num" inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} />
+      </Field>
+      <button onClick={save} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">{isNew ? 'Add category' : 'Save'}</button>
+
+      {!isNew && others.length > 0 && (
+        <div className="mt-6 rounded-xl bg-foam p-3">
+          <p className="font-bold">Move money into {name}</p>
+          <p className="text-[13px] text-ink-soft">Ramsey rule: when an envelope is empty, take from another one. Your total plan stays the same.</p>
+          <div className="mt-2 flex gap-2">
+            <select className="input flex-1" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Take from">
+              {others.map((c) => {
+                const left = s.cats.find((x) => x.name === c.name)?.left ?? 0
+                return <option key={c.name} value={c.name}>{c.name} ({fmt0(left)} left)</option>
+              })}
+            </select>
+            <input className="input num w-28" inputMode="decimal" placeholder="Amount" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} />
+          </div>
+          <button onClick={move} className="mt-2 w-full rounded-xl border border-ink py-2.5 font-bold">Move money</button>
+        </div>
+      )}
+      {!isNew && <button onClick={remove} className="mt-4 w-full py-2 text-coral">Remove from this month</button>}
+    </Sheet>
+  )
+}
+
+/* ---------- add expense ---------- */
+function AddSheet({ data, setData, month, onClose, say }) {
+  const plan = data.months[month] || { categories: [] }
+  const catNames = plan.categories.map((c) => c.name)
+  const [mode, setMode] = useState('sms')
+  const [text, setText] = useState('')
+  const [lines, setLines] = useState([])
+  const [warn, setWarn] = useState('')
+  const [manual, setManual] = useState({ amount: '', category: catNames[0] || '', merchant: '', date: new Date().toISOString().slice(0, 10) })
+
+  const guess = (merchant) => {
+    const m = merchant.toLowerCase()
+    if (data.merchantMap?.[m]) return data.merchantMap[m]
+    const last = [...data.transactions].reverse().find((t) => (t.merchant || '').toLowerCase() === m)
+    return last && catNames.includes(last.category) ? last.category : ''
+  }
+
+  const read = (t) => {
+    setText(t)
+    const { found, otp } = parseSms(t)
+    const known = new Set(data.transactions.map((x) => `${x.ref}|${x.amount}`))
+    setLines(found.map((f) => ({ ...f, key: uid(), category: guess(f.merchant), dup: f.ref && known.has(`${f.ref}|${f.amount}`) })))
+    setWarn(otp && !found.length ? 'That looks like a one-time password, not a payment. Only paste messages that say "was processed" – and never share OTPs.' : '')
+  }
+  const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)))
+  const split = (key) =>
+    setLines((ls) => {
+      const i = ls.findIndex((l) => l.key === key)
+      const half = Math.round((ls[i].amount / 2) * 100) / 100
+      const a = { ...ls[i], amount: half, split: true }
+      const b = { ...ls[i], key: uid(), amount: Math.round((ls[i].amount - half) * 100) / 100, category: '', split: true }
+      return [...ls.slice(0, i), a, b, ...ls.slice(i + 1)]
+    })
+
+  const saveSms = () => {
+    const keep = lines.filter((l) => !l.dup && l.category && l.amount > 0)
+    if (!keep.length) return
+    setData((d) => {
+      const map = { ...(d.merchantMap || {}) }
+      keep.forEach((l) => { map[l.merchant.toLowerCase()] = l.category })
+      return {
+        ...d,
+        merchantMap: map,
+        transactions: [
+          ...d.transactions,
+          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, merchant: l.merchant, amount: l.amount, ref: l.ref, note: l.split ? 'Split bill' : '' })),
+        ],
+      }
+    })
+    say(`Logged ${keep.length} ${keep.length === 1 ? 'expense' : 'expenses'}`)
+    onClose()
+  }
+  const saveManual = () => {
+    const amount = parseManual(String(manual.amount))
+    if (!amount || !manual.category) return
+    setData((d) => ({ ...d, transactions: [...d.transactions, { id: uid(), date: manual.date, category: manual.category, merchant: manual.merchant.trim(), amount, ref: null, note: 'Entered by hand' }] }))
+    say(`Logged ${fmt(amount)} to ${manual.category}`)
+    onClose()
+  }
+
+  const ready = lines.filter((l) => !l.dup && l.category).length
+  return (
+    <Sheet title="Add expense" onClose={onClose}>
+      <div className="mb-3 grid grid-cols-2 rounded-xl bg-foam p-1 text-sm">
+        {[['sms', 'Paste bank SMS'], ['manual', 'Type it in']].map(([id, label]) => (
+          <button key={id} onClick={() => setMode(id)} className={`rounded-lg py-2 ${mode === id ? 'bg-white font-bold shadow-sm' : 'text-ink-soft'}`}>{label}</button>
+        ))}
+      </div>
+
+      {mode === 'sms' ? (
+        <>
+          <textarea
+            className="input min-h-28"
+            placeholder="Paste one or more “Transaction from … was processed” messages"
+            value={text}
+            onChange={(e) => read(e.target.value)}
+          />
+          {warn && <p className="mt-2 text-sm text-coral">{warn}</p>}
+          {text && !lines.length && !warn && <p className="mt-2 text-sm text-ink-soft">No payment found. Check the message says “was processed”, or use Type it in.</p>}
+          <ul className="mt-3 flex flex-col gap-2">
+            {lines.map((l) => (
+              <li key={l.key} className={`rounded-xl border p-3 ${l.dup ? 'border-line opacity-60' : 'border-line'}`}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="min-w-0 truncate font-bold">{l.merchant}</span>
+                  <input
+                    aria-label="Amount"
+                    className="num w-24 rounded-md border border-line px-2 py-1 text-right"
+                    inputMode="decimal"
+                    value={l.amount}
+                    onChange={(e) => setLine(l.key, { amount: Number(e.target.value) || 0 })}
+                  />
+                </div>
+                <p className="text-[12px] text-ink-soft">{l.date} {l.time}{l.currency !== 'MVR' ? ` · ${l.currency}` : ''}</p>
+                {l.dup ? (
+                  <p className="mt-1 text-sm text-ink-soft">Already logged – it will be skipped.</p>
+                ) : (
+                  <div className="mt-2 flex gap-2">
+                    <select className="input flex-1" value={l.category} onChange={(e) => setLine(l.key, { category: e.target.value })} aria-label="Category">
+                      <option value="">Choose category…</option>
+                      {catNames.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                    <button onClick={() => split(l.key)} className="rounded-lg border border-line px-3 text-sm">Split</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {lines.length > 0 && (
+            <button disabled={!ready} onClick={saveSms} className="mt-4 w-full rounded-xl bg-ink py-3 font-bold text-white disabled:opacity-40">
+              {ready ? `Log ${ready} ${ready === 1 ? 'expense' : 'expenses'}` : 'Choose a category to log'}
+            </button>
+          )}
+          {!catNames.length && <p className="mt-3 text-sm text-coral">Plan this month first so there are categories to choose.</p>}
+        </>
+      ) : (
+        <>
+          <Field label="Amount (MVR)"><input className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
+          <Field label="Category">
+            <select className="input" value={manual.category} onChange={(e) => setManual({ ...manual, category: e.target.value })}>
+              {catNames.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </Field>
+          <Field label="Where (optional)"><input className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
+          <Field label="Date"><input type="date" className="input" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} /></Field>
+          <button onClick={saveManual} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Log expense</button>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+/* ---------- activity ---------- */
+function Activity({ s, setData, cats, say }) {
+  const [open, setOpen] = useState(null)
+  const byDay = useMemo(() => {
+    const g = {}
+    ;[...s.txs].sort((a, b) => b.date.localeCompare(a.date)).forEach((t) => (g[t.date] ||= []).push(t))
+    return Object.entries(g)
+  }, [s.txs])
+  if (!byDay.length) return <p className="rounded-2xl bg-white p-5 text-ink-soft">Nothing logged this month yet. Tap Add expense and paste a bank SMS.</p>
+  return (
+    <section className="flex flex-col gap-5">
+      {byDay.map(([day, list]) => (
+        <div key={day}>
+          <h3 className="mb-1 flex justify-between text-[13px] text-ink-soft">
+            <span>{new Date(day + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+            <span className="num">{fmt(list.reduce((a, t) => a + t.amount, 0))}</span>
+          </h3>
+          <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
+            {list.map((t) => (
+              <li key={t.id} className="px-4 py-2.5">
+                <button className="flex w-full items-center gap-3 text-left" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{t.merchant || t.note || 'Expense'}</span>
+                    <span className="block text-[12px] text-ink-soft">{t.category}{t.note && t.merchant ? ` · ${t.note}` : ''}</span>
+                  </span>
+                  <span className="num font-bold">{fmt(t.amount)}</span>
+                </button>
+                {open === t.id && (
+                  <div className="mt-2 flex gap-2">
+                    <select
+                      className="input flex-1"
+                      aria-label="Change category"
+                      value={t.category}
+                      onChange={(e) => { const v = e.target.value; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, category: v } : x)) })); say(`Moved to ${v}`) }}
+                    >
+                      {[...new Set([t.category, ...cats.map((c) => c.name)])].map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                    <button
+                      className="rounded-lg border border-coral px-3 text-sm text-coral"
+                      onClick={() => { setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) })); say('Deleted') }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+/* ---------- Ramsey baby steps ---------- */
+const STEPS = [
+  'Save a starter emergency fund',
+  'Pay off all debt (except the house) with the debt snowball',
+  'Save 3–6 months of expenses in a full emergency fund',
+  'Invest 15% of household income for retirement',
+  "Save for your children's education",
+  'Pay off your home early',
+  'Build wealth and give',
+]
+
+function Steps({ data, setData, month, say }) {
+  const fund = data.fund || { target: 15000, saved: 0 }
+  const debts = [...(data.debts || [])].filter((d) => d.balance > 0).sort((a, b) => a.balance - b.balance)
+  const current = fund.saved < fund.target ? 0 : debts.length ? 1 : 2
+  const [amt, setAmt] = useState('')
+  const [newDebt, setNewDebt] = useState({ name: '', balance: '', payment: '' })
+
+  const addToFund = () => {
+    const a = Number(amt); if (!a) return
+    setData((d) => ({ ...d, fund: { ...fund, saved: Math.round((fund.saved + a) * 100) / 100 } })); setAmt(''); say(`Added ${fmt(a)} to the emergency fund`)
+  }
+  const pay = (debt) => {
+    const a = Number(prompt(`Payment to ${debt.name} (MVR)`, String(debt.payment || '')) || 0)
+    if (!a) return
+    setData((d) => ({
+      ...d,
+      debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: Math.max(0, Math.round((x.balance - a) * 100) / 100) } : x)),
+      transactions: [...d.transactions, { id: uid(), date: new Date().toISOString().slice(0, 10), category: debt.name, merchant: 'Loan payment', amount: a, ref: null, note: '' }],
+    }))
+    say(`Paid ${fmt(a)} to ${debt.name}`)
+  }
+  const add = () => {
+    const b = Number(newDebt.balance); if (!newDebt.name.trim() || !b) return
+    setData((d) => ({ ...d, debts: [...(d.debts || []), { id: uid(), name: newDebt.name.trim(), balance: b, payment: Number(newDebt.payment) || 0 }] }))
+    setNewDebt({ name: '', balance: '', payment: '' })
+  }
+
+  const totalDebt = debts.reduce((a, d) => a + d.balance, 0)
+  return (
+    <section className="flex flex-col gap-4">
+      <ol className="rounded-2xl border border-line bg-white">
+        {STEPS.map((t, i) => (
+          <li key={i} className={`flex gap-3 border-b border-line px-4 py-3 last:border-0 ${i === current ? 'bg-shallow/60' : ''} ${i < current ? 'text-ink-soft line-through decoration-reef/60' : ''}`}>
+            <span className="num w-5 font-display font-bold text-reef">{i + 1}</span>
+            <span className={i === current ? 'font-bold' : ''}>{t}{i === current && <span className="ml-2 text-[12px] font-normal text-reef">you are here</span>}</span>
+          </li>
+        ))}
+      </ol>
+
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <h2 className="font-display text-lg font-bold">Starter emergency fund</h2>
+        <p className="num text-ink-soft">{fmt0(fund.saved)} of {fmt0(fund.target)} saved</p>
+        <div className="mt-2 h-3 overflow-hidden rounded-full bg-foam"><div className="h-full rounded-full bg-reef" style={{ width: `${Math.min(100, (fund.saved / fund.target) * 100)}%` }} /></div>
+        <div className="mt-3 flex gap-2">
+          <input className="input num flex-1" inputMode="decimal" placeholder="Amount" value={amt} onChange={(e) => setAmt(e.target.value)} />
+          <button onClick={addToFund} className="rounded-xl bg-ink px-4 font-bold text-white">Add</button>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <h2 className="font-display text-lg font-bold">Debt snowball</h2>
+        <p className="num text-ink-soft">{debts.length ? `${fmt0(totalDebt)} left across ${debts.length} ${debts.length === 1 ? 'debt' : 'debts'}. Smallest first; when one is gone, roll its payment into the next.` : 'No debts listed. Add one below, or celebrate.'}</p>
+        <ul className="mt-3 flex flex-col gap-2">
+          {debts.map((d, i) => {
+            const months = d.payment ? Math.ceil(d.balance / d.payment) : null
+            return (
+              <li key={d.id} className={`rounded-xl border p-3 ${i === 0 ? 'border-reef' : 'border-line'}`}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-bold">{d.name}{i === 0 && <span className="ml-2 text-[12px] font-normal text-reef">attack this one</span>}</span>
+                  <span className="num font-display text-lg font-bold">{fmt0(d.balance)}</span>
+                </div>
+                <p className="num text-[13px] text-ink-soft">{d.payment ? `${fmt0(d.payment)}/month · about ${months} ${months === 1 ? 'month' : 'months'} to go` : 'No monthly payment set'}</p>
+                <button onClick={() => pay(d)} className="mt-2 rounded-lg border border-ink px-3 py-1.5 text-sm font-bold">Record a payment</button>
+              </li>
+            )
+          })}
+        </ul>
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm text-ink-soft">Add a debt</summary>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            <input className="input col-span-3" placeholder="Name" value={newDebt.name} onChange={(e) => setNewDebt({ ...newDebt, name: e.target.value })} />
+            <input className="input num col-span-2" inputMode="decimal" placeholder="Balance" value={newDebt.balance} onChange={(e) => setNewDebt({ ...newDebt, balance: e.target.value })} />
+            <input className="input num" inputMode="decimal" placeholder="Monthly" value={newDebt.payment} onChange={(e) => setNewDebt({ ...newDebt, payment: e.target.value })} />
+          </div>
+          <button onClick={add} className="mt-2 w-full rounded-xl border border-ink py-2 font-bold">Add debt</button>
+        </details>
+      </div>
+    </section>
+  )
+}
+
+/* ---------- settings ---------- */
+function Settings({ data, setData, month, s, updatePlan, say }) {
+  const fileRef = useRef(null)
+  const [income, setIncome] = useState(String(s.plan.income || ''))
+  const [target, setTarget] = useState(String(data.fund?.target || 15000))
+
+  const exportJson = () => {
+    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `envelope-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+  const importJson = async (e) => {
+    const f = e.target.files?.[0]; if (!f) return
+    try {
+      const j = JSON.parse(await f.text())
+      if (j.app !== 'envelope' || !j.months) throw new Error()
+      if (!confirm('Replace everything on this phone with the backup?')) return
+      setData({ ...STARTER, ...j }); say('Backup restored')
+    } catch { say('That file is not an Envelope backup') }
+    e.target.value = ''
+  }
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <Field label={`Income for ${monthLabel(month)} (MVR)`}>
+          <div className="flex gap-2">
+            <input className="input num flex-1" inputMode="decimal" value={income} onChange={(e) => setIncome(e.target.value)} />
+            <button className="rounded-xl bg-ink px-4 font-bold text-white" onClick={() => { updatePlan((p) => ({ ...p, income: Number(income) || 0 })); say('Income saved') }}>Save</button>
+          </div>
+        </Field>
+        <Field label="Starter emergency fund goal (MVR)">
+          <div className="flex gap-2">
+            <input className="input num flex-1" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
+            <button className="rounded-xl bg-ink px-4 font-bold text-white" onClick={() => { setData((d) => ({ ...d, fund: { ...(d.fund || {}), saved: d.fund?.saved || 0, target: Number(target) || 0 } })); say('Goal saved') }}>Save</button>
+          </div>
+        </Field>
+      </div>
+
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <h2 className="font-display text-lg font-bold">Your data</h2>
+        <p className="mt-1 text-[14px] text-ink-soft">Everything is stored only on this device, in this browser. Download a backup now and then; restore it to move to a new phone.</p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button onClick={exportJson} className="rounded-xl border border-ink py-2.5 font-bold">Download backup</button>
+          <button onClick={() => fileRef.current?.click()} className="rounded-xl border border-ink py-2.5 font-bold">Restore backup</button>
+        </div>
+        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={importJson} />
+      </div>
+
+      <button
+        className="py-2 text-coral"
+        onClick={() => { if (confirm('Delete all budgets, expenses and debts on this device? This cannot be undone.')) { setData(STARTER); say('Everything deleted') } }}
+      >
+        Delete all data on this device
+      </button>
+    </section>
+  )
+}
+
+/* ---------- shared bits ---------- */
+function Sheet({ title, onClose, children }) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="sheet-in max-h-[88dvh] w-full max-w-[520px] overflow-y-auto rounded-t-3xl bg-white p-5 pb-[max(env(safe-area-inset-bottom),20px)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="font-display text-xl font-bold">{title}</h2>
+          <button onClick={onClose} className="h-9 w-9 rounded-full bg-foam text-ink-soft" aria-label="Close">✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+const Field = ({ label, children }) => (
+  <label className="mb-3 block">
+    <span className="mb-1 block text-[13px] text-ink-soft">{label}</span>
+    {children}
+  </label>
+)
