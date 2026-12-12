@@ -20,6 +20,7 @@ export default function App() {
   const [tab, setTab] = useState('budget')
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState(null) // category name, or '' for new
+  const [viewing, setViewing] = useState(null) // category whose details are open
   const [toast, setToast] = useState('')
   const s = useMemo(() => monthSummary(data, month), [data, month])
 
@@ -37,7 +38,7 @@ export default function App() {
 
       <main className="px-4">
         {tab === 'budget' && (
-          <Budget data={data} month={month} s={s} updatePlan={updatePlan} onEdit={setEditing} say={say} />
+          <Budget data={data} month={month} s={s} updatePlan={updatePlan} onEdit={setEditing} onOpen={setViewing} say={say} />
         )}
         {tab === 'activity' && <Activity s={s} setData={setData} cats={s.plan.categories} say={say} />}
         {tab === 'steps' && <Steps data={data} setData={setData} month={month} say={say} />}
@@ -60,6 +61,17 @@ export default function App() {
       </nav>
 
       {adding && <AddSheet data={data} setData={setData} month={month} onClose={() => setAdding(false)} say={say} />}
+      {viewing !== null && (
+        <CategorySheet
+          name={viewing}
+          month={month}
+          s={s}
+          setData={setData}
+          say={say}
+          onClose={() => setViewing(null)}
+          onEdit={() => { setEditing(viewing); setViewing(null) }}
+        />
+      )}
       {editing !== null && (
         <EditSheet name={editing} month={month} s={s} updatePlan={updatePlan} setData={setData} onClose={() => setEditing(null)} say={say} />
       )}
@@ -120,7 +132,7 @@ function Header({ month, setMonth, s }) {
 }
 
 /* ---------- budget ---------- */
-function Budget({ data, month, s, updatePlan, onEdit, say }) {
+function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
   const prevKey = useMemo(() => {
     const keys = Object.keys(data.months).filter((k) => k < month && data.months[k].categories.length).sort()
     return keys[keys.length - 1]
@@ -164,7 +176,7 @@ function Budget({ data, month, s, updatePlan, onEdit, say }) {
           return (
             <li key={c.name}>
               <button
-                onClick={() => onEdit(c.name)}
+                onClick={() => onOpen(c.name)}
                 style={{ '--level': `${Math.round(share * 100)}%` }}
                 className={`tank ${over ? 'over' : low ? 'low' : ''} flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-4 py-3 text-left`}
               >
@@ -413,6 +425,114 @@ function AddSheet({ data, setData, month, onClose, say }) {
   )
 }
 
+/* ---------- one transaction (tap to recategorise or delete) ---------- */
+function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, showDate = false }) {
+  const sub = [
+    showDate && new Date(t.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+    showCategory && t.category,
+    t.note && t.merchant ? t.note : '',
+  ].filter(Boolean).join(' · ')
+  return (
+    <li className="px-4 py-2.5">
+      <button className="flex w-full items-center gap-3 text-left" onClick={onToggle} aria-expanded={open}>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{t.merchant || t.note || 'Expense'}</span>
+          {sub && <span className="block text-[12px] text-ink-soft">{sub}</span>}
+        </span>
+        <span className="num font-bold">{fmt(t.amount)}</span>
+      </button>
+      {open && (
+        <div className="mt-2 flex gap-2">
+          <select
+            className="input flex-1"
+            aria-label="Change category"
+            value={t.category}
+            onChange={(e) => { const v = e.target.value; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, category: v } : x)) })); say(`Moved to ${v}`) }}
+          >
+            {[...new Set([t.category, ...cats.map((c) => c.name)])].map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <button
+            className="rounded-lg border border-coral px-3 text-sm text-coral"
+            onClick={() => { setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) })); say('Deleted') }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
+    </li>
+  )
+}
+
+/* ---------- category details ---------- */
+function CategorySheet({ name, month, s, setData, say, onClose, onEdit }) {
+  const [open, setOpen] = useState(null)
+  const cat = s.cats.find((c) => c.name === name) || { name, budget: 0, spent: 0, left: 0 }
+  const txs = useMemo(
+    () => s.txs.filter((t) => t.category === name).sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount),
+    [s.txs, name],
+  )
+  const dl = daysLeft(month)
+  const over = cat.left < -0.005
+  const usedPct = cat.budget > 0 ? Math.min(100, (cat.spent / cat.budget) * 100) : cat.spent > 0 ? 100 : 0
+  const biggest = txs.reduce((m, t) => (t.amount > (m?.amount ?? 0) ? t : m), null)
+  const shops = useMemo(() => {
+    const g = {}
+    txs.forEach((t) => { const k = t.merchant || t.note || 'Other'; g[k] = (g[k] || 0) + t.amount })
+    return Object.entries(g).sort((a, b) => b[1] - a[1]).slice(0, 3)
+  }, [txs])
+
+  return (
+    <Sheet title={name} onClose={onClose}>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-xl bg-foam py-2"><p className="text-[12px] text-ink-soft">Budget</p><p className="num font-bold">{fmt0(cat.budget)}</p></div>
+        <div className="rounded-xl bg-foam py-2"><p className="text-[12px] text-ink-soft">Spent</p><p className="num font-bold">{fmt0(cat.spent)}</p></div>
+        <div className={`rounded-xl py-2 ${over ? 'bg-[#fbdcd6]' : 'bg-shallow'}`}>
+          <p className="text-[12px] text-ink-soft">{over ? 'Over' : 'Left'}</p>
+          <p className={`num font-bold ${over ? 'text-coral' : ''}`}>{fmt(Math.abs(cat.left))}</p>
+        </div>
+      </div>
+      <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-foam">
+        <div className={`h-full rounded-full ${over ? 'bg-coral' : 'bg-reef'}`} style={{ width: `${usedPct}%` }} />
+      </div>
+      <p className="num mt-2 text-[13px] text-ink-soft">
+        {txs.length} {txs.length === 1 ? 'payment' : 'payments'}
+        {cat.budget > 0 && ` · ${Math.round((cat.spent / cat.budget) * 100)}% of budget used`}
+        {dl > 0 && cat.left > 0 && ` · ${fmt0(cat.left / dl)}/day for ${dl} ${dl === 1 ? 'day' : 'days'}`}
+      </p>
+
+      {shops.length > 1 && (
+        <div className="mt-4">
+          <p className="mb-1 text-[13px] text-ink-soft">Where it went</p>
+          <ul className="flex flex-col gap-1">
+            {shops.map(([shop, amt]) => (
+              <li key={shop} className="flex items-center gap-2 text-[14px]">
+                <span className="min-w-0 flex-1 truncate">{shop}</span>
+                <span className="num font-bold">{fmt(amt)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <p className="mt-4 mb-1 text-[13px] text-ink-soft">
+        All payments{biggest && txs.length > 1 ? ` · biggest ${fmt(biggest.amount)}` : ''}
+      </p>
+      {txs.length ? (
+        <ul className="divide-y divide-line rounded-2xl border border-line">
+          {txs.map((t) => (
+            <TxRow key={t.id} t={t} open={open === t.id} onToggle={() => setOpen(open === t.id ? null : t.id)}
+              cats={s.plan.categories} setData={setData} say={say} showCategory={false} showDate />
+          ))}
+        </ul>
+      ) : (
+        <p className="rounded-xl bg-foam p-3 text-ink-soft">Nothing spent here in {monthLabel(month)} yet.</p>
+      )}
+
+      <button onClick={onEdit} className="mt-4 w-full rounded-xl border border-ink py-3 font-bold">Edit budget or move money</button>
+    </Sheet>
+  )
+}
+
 /* ---------- activity ---------- */
 function Activity({ s, setData, cats, say }) {
   const [open, setOpen] = useState(null)
@@ -432,33 +552,7 @@ function Activity({ s, setData, cats, say }) {
           </h3>
           <ul className="divide-y divide-line rounded-2xl border border-line bg-white">
             {list.map((t) => (
-              <li key={t.id} className="px-4 py-2.5">
-                <button className="flex w-full items-center gap-3 text-left" onClick={() => setOpen(open === t.id ? null : t.id)} aria-expanded={open === t.id}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{t.merchant || t.note || 'Expense'}</span>
-                    <span className="block text-[12px] text-ink-soft">{t.category}{t.note && t.merchant ? ` · ${t.note}` : ''}</span>
-                  </span>
-                  <span className="num font-bold">{fmt(t.amount)}</span>
-                </button>
-                {open === t.id && (
-                  <div className="mt-2 flex gap-2">
-                    <select
-                      className="input flex-1"
-                      aria-label="Change category"
-                      value={t.category}
-                      onChange={(e) => { const v = e.target.value; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, category: v } : x)) })); say(`Moved to ${v}`) }}
-                    >
-                      {[...new Set([t.category, ...cats.map((c) => c.name)])].map((c) => <option key={c}>{c}</option>)}
-                    </select>
-                    <button
-                      className="rounded-lg border border-coral px-3 text-sm text-coral"
-                      onClick={() => { setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) })); say('Deleted') }}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                )}
-              </li>
+              <TxRow key={t.id} t={t} open={open === t.id} onToggle={() => setOpen(open === t.id ? null : t.id)} cats={cats} setData={setData} say={say} />
             ))}
           </ul>
         </div>
