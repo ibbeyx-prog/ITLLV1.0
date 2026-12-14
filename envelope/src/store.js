@@ -71,6 +71,13 @@ export const fmt0 = (n) => Math.round(n ?? 0).toLocaleString('en-US')
 const BILL_WORDS = /rent|water|electric|loan|kids school|school fee|tuition|internet|subscription|insurance|^gas$/i
 export const isBill = (c) => (c.kind ? c.kind === 'bill' : BILL_WORDS.test(c.name))
 
+// Income is a list of entries per month (salary, side income…). Older backups
+// stored a single number in plan.income; treat that as one entry.
+export const incomeList = (plan) =>
+  Array.isArray(plan?.incomes) ? plan.incomes
+    : Number(plan?.income) ? [{ id: 'income', source: 'Salary', amount: Number(plan.income), date: '' }] : []
+export const planIncome = (plan) => incomeList(plan).reduce((a, i) => a + (Number(i.amount) || 0), 0)
+
 export function monthSummary(data, key) {
   const plan = data.months[key] || { income: 0, categories: [] }
   const txs = data.transactions.filter((t) => t.date?.startsWith(key))
@@ -78,11 +85,13 @@ export function monthSummary(data, key) {
   for (const t of txs) spentBy[t.category] = (spentBy[t.category] || 0) + t.amount
   const cats = plan.categories.map((c) => {
     const spent = spentBy[c.name] || 0
-    return { ...c, spent, left: c.budget - spent, bill: isBill(c) }
+    const subSpent = {}
+    for (const t of txs) if (t.category === c.name) subSpent[t.sub || ''] = (subSpent[t.sub || ''] || 0) + t.amount
+    return { ...c, subs: c.subs || [], subSpent, spent, left: c.budget - spent, bill: isBill(c) }
   })
   // spending in categories that aren't in the plan
   for (const [name, spent] of Object.entries(spentBy)) {
-    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true, bill: false })
+    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true, bill: false, subs: [], subSpent: {} })
   }
   const budgeted = plan.categories.reduce((s, c) => s + (Number(c.budget) || 0), 0)
   const spent = txs.reduce((s, t) => s + t.amount, 0)
@@ -105,8 +114,9 @@ export function monthSummary(data, key) {
     cats,
     budgeted,
     spent,
-    income: Number(plan.income) || 0,
-    unassigned: Math.round(((Number(plan.income) || 0) - budgeted) * 100) / 100,
-    left: (Number(plan.income) || 0) - spent,
+    income: planIncome(plan),
+    incomes: incomeList(plan),
+    unassigned: Math.round((planIncome(plan) - budgeted) * 100) / 100,
+    left: planIncome(plan) - spent,
   }
 }

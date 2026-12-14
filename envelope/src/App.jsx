@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  useStore, uid, today, FX_TO_MVR, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
+  useStore, uid, today, FX_TO_MVR, incomeList, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
 } from './store.js'
 import { parseSms, parseManual } from './sms.js'
 
@@ -32,6 +32,7 @@ export default function App() {
   }, [])
   const [editing, setEditing] = useState(null) // category name, or '' for new
   const [viewing, setViewing] = useState(null) // category whose details are open
+  const [incomeOpen, setIncomeOpen] = useState(false)
   const [toast, setToast] = useState(null) // { msg, action? }
   const s = useMemo(() => monthSummary(data, month), [data, month])
 
@@ -54,7 +55,7 @@ export default function App() {
 
       <main className="px-4">
         {tab === 'budget' && (
-          <Budget data={data} month={month} s={s} updatePlan={updatePlan} onEdit={setEditing} onOpen={setViewing} say={say} />
+          <Budget data={data} month={month} s={s} updatePlan={updatePlan} onEdit={setEditing} onOpen={setViewing} onIncome={() => setIncomeOpen(true)} say={say} />
         )}
         {tab === 'activity' && <Activity s={s} setData={setData} cats={s.plan.categories} say={say} />}
         {tab === 'steps' && <Steps data={data} setData={setData} month={month} say={say} />}
@@ -76,7 +77,12 @@ export default function App() {
         </div>
       </nav>
 
-      {adding && <AddSheet data={data} setData={setData} month={month} initialText={prefill} onClose={() => { setAdding(false); setPrefill('') }} say={say} />}
+      {adding && <AddSheet data={data} setData={setData} updatePlan={updatePlan} month={month} initialText={prefill} onClose={() => { setAdding(false); setPrefill('') }} say={say} />}
+      {incomeOpen && (
+        <Sheet title={`Income · ${monthLabel(month)}`} onClose={() => setIncomeOpen(false)}>
+          <IncomeEditor s={s} month={month} updatePlan={updatePlan} say={say} />
+        </Sheet>
+      )}
       {viewing !== null && (
         <CategorySheet
           name={viewing}
@@ -177,7 +183,7 @@ function Header({ month, setMonth, s }) {
 }
 
 /* ---------- budget ---------- */
-function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
+function Budget({ data, month, s, updatePlan, onEdit, onOpen, onIncome, say }) {
   const [showPaid, setShowPaid] = useState(false)
   const prevKey = useMemo(() => {
     const keys = Object.keys(data.months).filter((k) => k < month && data.months[k].categories.length).sort()
@@ -249,7 +255,10 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, say }) {
         Add a category
       </button>
       <dl className="num mt-6 grid grid-cols-3 gap-2 text-center text-[13px]">
-        <Stat label="Income" value={s.income} />
+        <button onClick={onIncome} className="rounded-xl bg-white/60 py-2" aria-label="See and add income">
+          <dt className="text-ink-soft">Income ›</dt>
+          <dd className="font-bold">{fmt0(s.income)}</dd>
+        </button>
         <Stat label="Planned" value={s.budgeted} />
         <Stat label="Spent" value={s.spent} />
       </dl>
@@ -324,6 +333,14 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
   const [n, setN] = useState(cat.name)
   const [b, setB] = useState(String(cat.budget || ''))
   const [bill, setBill] = useState(isNew ? false : !!cat.bill)
+  const [subs, setSubs] = useState(() => (cat.subs || []).map((x) => ({ name: x.name, budget: x.budget ? String(x.budget) : '' })))
+  const [newSub, setNewSub] = useState('')
+  const addSub = () => {
+    const nm = newSub.trim()
+    if (!nm) return
+    if (subs.some((x) => x.name.toLowerCase() === nm.toLowerCase())) return say(`${nm} is already a sub-category`)
+    setSubs([...subs, { name: nm, budget: '' }]); setNewSub('')
+  }
   const [moveAmt, setMoveAmt] = useState(cat.left < 0 ? String(Math.round(-cat.left * 100) / 100) : '')
   const others = s.plan.categories.filter((c) => c.name !== name)
   const [from, setFrom] = useState(() => {
@@ -342,8 +359,9 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
     updatePlan((p) => {
       const i = p.categories.findIndex((c) => c.name === name)
       const kind = bill ? 'bill' : 'everyday'
-      if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget, kind }
-      else p.categories.push({ name: newName, budget, kind })
+      const cleanSubs = subs.filter((x) => x.name.trim()).map((x) => ({ name: x.name.trim(), ...(Number(x.budget) ? { budget: Number(x.budget) } : {}) }))
+      if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget, kind, subs: cleanSubs }
+      else p.categories.push({ name: newName, budget, kind, subs: cleanSubs })
       return p
     })
     if (!isNew && newName !== name) {
@@ -385,6 +403,30 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
           <span className="block text-[13px] text-ink-soft">Paid once a month, like rent or a loan. Bills aren't counted in “safe to spend today”.</span>
         </span>
       </label>
+      <div className="mb-3 rounded-xl border border-line p-3">
+        <p className="font-bold">Sub-categories <span className="font-normal text-ink-soft">(optional)</span></p>
+        <p className="text-[13px] text-ink-soft">Track what's inside this envelope, e.g. Groceries › Fish, Vegetables. Targets are a guide; the envelope budget above is what counts.</p>
+        {subs.length > 0 && (
+          <ul className="mt-2 flex flex-col gap-2">
+            {subs.map((x, i) => (
+              <li key={i} className="grid grid-cols-[1fr_6rem_2rem] items-center gap-2">
+                <input className="input" value={x.name} aria-label="Sub-category name" onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} />
+                <input className="input num" inputMode="decimal" placeholder="Target" value={x.budget} aria-label={`Target for ${x.name}`} onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, budget: e.target.value } : y)))} />
+                <button className="h-8 w-8 rounded-full text-ink-soft" aria-label={`Remove ${x.name}`} onClick={() => setSubs(subs.filter((_, j) => j !== i))}>✕</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-2 flex gap-2">
+          <input className="input flex-1" placeholder="Add a sub-category" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
+          <button onClick={addSub} className="rounded-xl border border-ink px-4 font-bold">Add</button>
+        </div>
+        {subs.some((x) => Number(x.budget)) && (
+          <p className="num mt-2 text-[12px] text-ink-soft">
+            Targets add up to {fmt0(subs.reduce((a, x) => a + (Number(x.budget) || 0), 0))} of the {fmt0(Number(b) || 0)} budget.
+          </p>
+        )}
+      </div>
       <button onClick={save} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">{isNew ? 'Add category' : 'Save'}</button>
 
       {!isNew && others.length > 0 && (
@@ -410,9 +452,10 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
 }
 
 /* ---------- add expense ---------- */
-function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
+function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText = '' }) {
   const plan = data.months[month] || { categories: [] }
   const catNames = plan.categories.map((c) => c.name)
+  const subsOf = (name) => (plan.categories.find((c) => c.name === name)?.subs || []).map((x) => x.name)
   const [mode, setMode] = useState('sms')
   const [text, setText] = useState('')
   const recent = useMemo(() => {
@@ -424,13 +467,14 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
   }, [data.transactions, month])
   const [lines, setLines] = useState([])
   const [warn, setWarn] = useState('')
-  const [manual, setManual] = useState({ amount: '', category: '', merchant: '', date: today() })
+  const [manual, setManual] = useState({ amount: '', category: '', sub: '', merchant: '', date: today() })
 
   const guess = (merchant) => {
     const m = merchant.toLowerCase()
-    if (data.merchantMap?.[m]) return data.merchantMap[m]
     const last = [...data.transactions].reverse().find((t) => (t.merchant || '').toLowerCase() === m)
-    return last && catNames.includes(last.category) ? last.category : ''
+    const category = data.merchantMap?.[m] || (last && catNames.includes(last.category) ? last.category : '')
+    const sub = last && last.category === category && subsOf(category).includes(last.sub) ? last.sub : ''
+    return { category, sub }
   }
 
   const read = (t) => {
@@ -447,7 +491,7 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
         original: foreign ? `${f.currency} ${fmt(f.amount)}` : '',
         rate: foreign ? rate || null : null,
         amount,
-        category: guess(f.merchant),
+        ...guess(f.merchant),
         dup: f.ref && (known.has(`${f.ref}|${amount}`) || (foreign && data.transactions.some((x) => x.ref === f.ref))),
       }
     }))
@@ -471,7 +515,7 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
       const i = ls.findIndex((l) => l.key === key)
       const half = Math.round((ls[i].amount / 2) * 100) / 100
       const a = { ...ls[i], amount: half, split: true }
-      const b = { ...ls[i], key: uid(), amount: Math.round((ls[i].amount - half) * 100) / 100, category: '', split: true }
+      const b = { ...ls[i], key: uid(), amount: Math.round((ls[i].amount - half) * 100) / 100, category: '', sub: '', split: true }
       return [...ls.slice(0, i), a, b, ...ls.slice(i + 1)]
     })
 
@@ -486,7 +530,7 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
         merchantMap: map,
         transactions: [
           ...d.transactions,
-          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, merchant: l.merchant, amount: l.amount, ref: l.ref, note: [l.original, l.split && 'Split bill'].filter(Boolean).join(' · ') })),
+          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, ...(l.sub ? { sub: l.sub } : {}), merchant: l.merchant, amount: l.amount, ref: l.ref, note: [l.original, l.split && 'Split bill'].filter(Boolean).join(' · ') })),
         ],
       }
     })
@@ -497,16 +541,16 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
     const amount = parseManual(String(manual.amount))
     if (!amount) return say('Enter the amount')
     if (!manual.category) return say('Pick a category')
-    setData((d) => ({ ...d, transactions: [...d.transactions, { id: uid(), date: manual.date, category: manual.category, merchant: manual.merchant.trim(), amount, ref: null, note: 'Entered by hand' }] }))
-    say(`Logged ${fmt(amount)} to ${manual.category}`)
+    setData((d) => ({ ...d, transactions: [...d.transactions, { id: uid(), date: manual.date, category: manual.category, ...(manual.sub ? { sub: manual.sub } : {}), merchant: manual.merchant.trim(), amount, ref: null, note: 'Entered by hand' }] }))
+    say(`Logged ${fmt(amount)} to ${manual.category}${manual.sub ? ` › ${manual.sub}` : ''}`)
     onClose()
   }
 
   const ready = lines.filter((l) => !l.dup && l.category).length
   return (
-    <Sheet title="Add expense" onClose={onClose}>
-      <div className="mb-3 grid grid-cols-2 rounded-xl bg-foam p-1 text-sm">
-        {[['sms', 'From bank SMS'], ['manual', 'Type it in']].map(([id, label]) => (
+    <Sheet title={mode === 'income' ? 'Add income' : 'Add expense'} onClose={onClose}>
+      <div className="mb-3 grid grid-cols-3 rounded-xl bg-foam p-1 text-sm">
+        {[['sms', 'Bank SMS'], ['manual', 'Type it in'], ['income', 'Income']].map(([id, label]) => (
           <button key={id} onClick={() => setMode(id)} className={`rounded-lg py-2 ${mode === id ? 'bg-white font-bold shadow-sm' : 'text-ink-soft'}`}>{label}</button>
         ))}
       </div>
@@ -545,7 +589,8 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
                   <p className="mt-1 text-sm text-ink-soft">Already logged – it will be skipped.</p>
                 ) : (
                   <div className="mt-2">
-                    <CategoryChips value={l.category} onChange={(v) => setLine(l.key, { category: v })} recent={recent} all={catNames} />
+                    <CategoryChips value={l.category} onChange={(v) => setLine(l.key, { category: v, sub: '' })} recent={recent} all={catNames} />
+                    <SubChips subs={subsOf(l.category)} value={l.sub} onChange={(v) => setLine(l.key, { sub: v })} />
                     <button onClick={() => split(l.key)} className="mt-2 text-[13px] font-bold text-reef">Split this bill across categories</button>
                   </div>
                 )}
@@ -559,12 +604,15 @@ function AddSheet({ data, setData, month, onClose, say, initialText = '' }) {
           )}
           {!catNames.length && <p className="mt-3 text-sm text-coral">Plan this month first so there are categories to choose.</p>}
         </>
+      ) : mode === 'income' ? (
+        <IncomeEditor s={monthSummary(data, month)} month={month} updatePlan={updatePlan} say={say} />
       ) : (
         <>
           <Field label="Amount (MVR)"><input className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
           <div className="mb-3">
             <span className="mb-1 block text-[13px] text-ink-soft">Category</span>
-            <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v })} recent={recent} all={catNames} />
+            <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v, sub: '' })} recent={recent} all={catNames} />
+            <SubChips subs={subsOf(manual.category)} value={manual.sub} onChange={(v) => setManual({ ...manual, sub: v })} />
           </div>
           <Field label="Where (optional)"><input className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
           <Field label="Date"><input type="date" className="input" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} /></Field>
@@ -609,11 +657,24 @@ function CategoryChips({ value, onChange, recent, all }) {
   )
 }
 
+/* ---------- sub-category chips (optional) ---------- */
+function SubChips({ subs, value, onChange }) {
+  if (!subs.length) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-l-2 border-shallow pl-2" role="radiogroup" aria-label="Sub-category">
+      {subs.map((x) => (
+        <button key={x} role="radio" aria-checked={value === x} onClick={() => onChange(value === x ? '' : x)}
+          className={`rounded-full border px-2.5 py-1 text-[13px] ${value === x ? 'border-reef bg-reef text-white' : 'border-line bg-white'}`}>{x}</button>
+      ))}
+    </div>
+  )
+}
+
 /* ---------- one transaction (tap to recategorise or delete) ---------- */
 function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, showDate = false }) {
   const sub = [
     showDate && new Date(t.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
-    showCategory && t.category,
+    showCategory ? (t.sub ? `${t.category} › ${t.sub}` : t.category) : t.sub,
     t.note && t.merchant ? t.note : '',
   ].filter(Boolean).join(' · ')
   return (
@@ -631,10 +692,21 @@ function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, sho
             className="input flex-1"
             aria-label="Change category"
             value={t.category}
-            onChange={(e) => { const v = e.target.value; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, category: v } : x)) })); say(`Moved to ${v}`) }}
+            onChange={(e) => { const v = e.target.value; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, category: v, sub: undefined } : x)) })); say(`Moved to ${v}`) }}
           >
             {[...new Set([t.category, ...cats.map((c) => c.name)])].map((c) => <option key={c}>{c}</option>)}
           </select>
+          {(cats.find((c) => c.name === t.category)?.subs || []).length > 0 && (
+            <select
+              className="input w-32"
+              aria-label="Sub-category"
+              value={t.sub || ''}
+              onChange={(e) => { const v = e.target.value || undefined; setData((d) => ({ ...d, transactions: d.transactions.map((x) => (x.id === t.id ? { ...x, sub: v } : x)) })) }}
+            >
+              <option value="">No sub</option>
+              {cats.find((c) => c.name === t.category).subs.map((x) => <option key={x.name}>{x.name}</option>)}
+            </select>
+          )}
           <button
             className="rounded-lg border border-coral px-3 text-sm text-coral"
             onClick={() => {
@@ -686,6 +758,38 @@ function CategorySheet({ name, month, s, setData, say, onClose, onEdit }) {
         {cat.budget > 0 && ` · ${Math.round((cat.spent / cat.budget) * 100)}% of budget used`}
         {dl > 0 && cat.left > 0 && ` · ${fmt0(cat.left / dl)}/day for ${dl} ${dl === 1 ? 'day' : 'days'}`}
       </p>
+
+      {(cat.subs?.length > 0 || Object.keys(cat.subSpent || {}).some((k) => k)) && (
+        <div className="mt-4">
+          <p className="mb-1 text-[13px] text-ink-soft">By sub-category</p>
+          <ul className="flex flex-col gap-2">
+            {[...(cat.subs || []).map((x) => x.name), ...Object.keys(cat.subSpent || {}).filter((k) => k && !(cat.subs || []).some((x) => x.name === k)), '']
+              .filter((k, i, arr) => arr.indexOf(k) === i)
+              .filter((k) => k || (cat.subSpent || {})['']) // show "Not split" only if it has spending
+              .map((k) => {
+                const spent = (cat.subSpent || {})[k] || 0
+                const target = Number((cat.subs || []).find((x) => x.name === k)?.budget) || 0
+                const pct = target > 0 ? Math.min(100, (spent / target) * 100) : 0
+                return (
+                  <li key={k || '_none'}>
+                    <div className="flex items-baseline justify-between gap-2 text-[14px]">
+                      <span className={k ? 'font-bold' : 'text-ink-soft'}>{k || 'Not split'}</span>
+                      <span className="num">
+                        <b>{fmt(spent)}</b>
+                        {target > 0 && <span className={`text-ink-soft ${spent > target ? 'text-coral' : ''}`}> of {fmt0(target)}</span>}
+                      </span>
+                    </div>
+                    {target > 0 && (
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-foam">
+                        <div className={`h-full rounded-full ${spent > target ? 'bg-coral' : 'bg-reef'}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+          </ul>
+        </div>
+      )}
 
       {shops.length > 1 && (
         <div className="mt-4">
@@ -840,15 +944,75 @@ function Steps({ data, setData, month, say }) {
   )
 }
 
+/* ---------- income: several entries per month ---------- */
+function IncomeEditor({ s, month, updatePlan, say }) {
+  const sources = [...new Set(['Salary', ...s.incomes.map((i) => i.source).filter(Boolean)])]
+  const [source, setSource] = useState('Salary')
+  const [amount, setAmount] = useState('')
+  const [date, setDate] = useState(today())
+  const setIncomes = (fn) => updatePlan((p) => {
+    const incomes = fn(incomeList(p).map((i) => ({ ...i })))
+    return { ...p, incomes, income: incomes.reduce((a, i) => a + (Number(i.amount) || 0), 0) }
+  })
+  const add = () => {
+    const a = parseManual(String(amount))
+    if (!a) return say('Enter the amount')
+    const entry = { id: uid(), source: source.trim() || 'Income', amount: a, date }
+    setIncomes((list) => [...list, entry])
+    setAmount('')
+    say(`Added ${fmt(a)} income – give it a job in your budget`)
+  }
+  const remove = (entry) => {
+    setIncomes((list) => list.filter((i) => i.id !== entry.id))
+    say(`Removed ${fmt(entry.amount)} ${entry.source}`, { label: 'Undo', fn: () => setIncomes((list) => [...list, entry]) })
+  }
+  return (
+    <div>
+      {s.incomes.length ? (
+        <ul className="mb-3 divide-y divide-line rounded-xl border border-line">
+          {s.incomes.map((i) => (
+            <li key={i.id} className="flex items-center gap-3 px-3 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-bold">{i.source || 'Income'}</span>
+                {i.date && <span className="block text-[12px] text-ink-soft">{new Date(i.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>}
+              </span>
+              <span className="num font-bold">{fmt(i.amount)}</span>
+              <button onClick={() => remove(i)} className="h-8 w-8 rounded-full text-ink-soft" aria-label={`Remove ${i.source}`}>✕</button>
+            </li>
+          ))}
+          <li className="flex justify-between px-3 py-2.5 text-[14px]">
+            <span className="text-ink-soft">Total for {monthLabel(month)}</span>
+            <span className="num font-bold">{fmt(s.income)}</span>
+          </li>
+        </ul>
+      ) : (
+        <p className="mb-3 text-[14px] text-ink-soft">No income added for {monthLabel(month)} yet.</p>
+      )}
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Income source">
+        {sources.map((src) => (
+          <button key={src} role="radio" aria-checked={source === src} onClick={() => setSource(src)}
+            className={`rounded-full border px-3 py-1.5 text-[14px] ${source === src ? 'border-ink bg-ink text-white' : 'border-line bg-white'}`}>{src}</button>
+        ))}
+      </div>
+      <div className="mt-2 grid grid-cols-[1fr_7rem] gap-2">
+        <input className="input" placeholder="Source (e.g. Side job)" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source" />
+        <input className="input num" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
+      </div>
+      <input type="date" className="input mt-2" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date received" />
+      <button onClick={add} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Add income</button>
+      {Math.abs(s.unassigned) > 0.005 && s.plan.categories.length > 0 && (
+        <p className={`num mt-2 text-[13px] ${s.unassigned > 0 ? 'text-[#9a6a00]' : 'text-coral'}`}>
+          {s.unassigned > 0 ? `${fmt(s.unassigned)} still needs a job – add it to a category or your emergency fund.` : `Your plan is ${fmt(-s.unassigned)} more than this income – trim a category.`}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /* ---------- settings ---------- */
 function Settings({ data, setData, month, s, updatePlan, say }) {
   const fileRef = useRef(null)
-  const [income, setIncome] = useState(String(s.plan.income || ''))
   const [target, setTarget] = useState(String(data.fund?.target || 15000))
-
-  useEffect(() => {
-    setIncome(String(s.plan.income || ''))
-  }, [month, s.plan.income])
 
   useEffect(() => {
     setTarget(String(data.fund?.target ?? 15000))
@@ -876,12 +1040,9 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
   return (
     <section className="flex flex-col gap-4">
       <div className="rounded-2xl border border-line bg-white p-4">
-        <Field label={`Income for ${monthLabel(month)} (MVR)`}>
-          <div className="flex gap-2">
-            <input className="input num flex-1" inputMode="decimal" value={income} onChange={(e) => setIncome(e.target.value)} />
-            <button className="rounded-xl bg-ink px-4 font-bold text-white" onClick={() => { updatePlan((p) => ({ ...p, income: Number(income) || 0 })); say('Income saved') }}>Save</button>
-          </div>
-        </Field>
+        <h2 className="mb-2 font-display text-lg font-bold">Income for {monthLabel(month)}</h2>
+        <IncomeEditor s={s} month={month} updatePlan={updatePlan} say={say} />
+        <div className="mt-4" />
         <Field label="Starter emergency fund goal (MVR)">
           <div className="flex gap-2">
             <input className="input num flex-1" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
