@@ -335,11 +335,18 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
   const [bill, setBill] = useState(isNew ? false : !!cat.bill)
   const [subs, setSubs] = useState(() => (cat.subs || []).map((x) => ({ name: x.name, budget: x.budget ? String(x.budget) : '' })))
   const [newSub, setNewSub] = useState('')
+  // Adds what's typed in the box; "Fish, Vegetables, Rice" adds three at once.
+  const withPending = (list) => {
+    const names = newSub.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
+    const out = [...list]
+    for (const nm of names) if (!out.some((x) => x.name.toLowerCase() === nm.toLowerCase())) out.push({ name: nm, budget: '' })
+    return out
+  }
   const addSub = () => {
-    const nm = newSub.trim()
-    if (!nm) return
-    if (subs.some((x) => x.name.toLowerCase() === nm.toLowerCase())) return say(`${nm} is already a sub-category`)
-    setSubs([...subs, { name: nm, budget: '' }]); setNewSub('')
+    if (!newSub.trim()) return
+    const next = withPending(subs)
+    if (next.length === subs.length) return say('Already added')
+    setSubs(next); setNewSub('')
   }
   const [moveAmt, setMoveAmt] = useState(cat.left < 0 ? String(Math.round(-cat.left * 100) / 100) : '')
   const others = s.plan.categories.filter((c) => c.name !== name)
@@ -359,7 +366,7 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
     updatePlan((p) => {
       const i = p.categories.findIndex((c) => c.name === name)
       const kind = bill ? 'bill' : 'everyday'
-      const cleanSubs = subs.filter((x) => x.name.trim()).map((x) => ({ name: x.name.trim(), ...(Number(x.budget) ? { budget: Number(x.budget) } : {}) }))
+      const cleanSubs = withPending(subs).filter((x) => x.name.trim()).map((x) => ({ name: x.name.trim(), ...(Number(x.budget) ? { budget: Number(x.budget) } : {}) }))
       if (i >= 0) p.categories[i] = { ...p.categories[i], name: newName, budget, kind, subs: cleanSubs }
       else p.categories.push({ name: newName, budget, kind, subs: cleanSubs })
       return p
@@ -418,7 +425,7 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
           </ul>
         )}
         <div className="mt-2 flex gap-2">
-          <input className="input flex-1" placeholder="Add a sub-category" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
+          <input className="input flex-1" placeholder="Add sub-categories, e.g. Fish, Vegetables" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
           <button onClick={addSub} className="rounded-xl border border-ink px-4 font-bold">Add</button>
         </div>
         {subs.some((x) => Number(x.budget)) && (
@@ -467,7 +474,7 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
   }, [data.transactions, month])
   const [lines, setLines] = useState([])
   const [warn, setWarn] = useState('')
-  const [manual, setManual] = useState({ amount: '', category: '', sub: '', merchant: '', date: today() })
+  const [manual, setManual] = useState({ amount: '', category: '', parts: [], merchant: '', date: today() })
 
   const guess = (merchant) => {
     const m = merchant.toLowerCase()
@@ -491,7 +498,7 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
         original: foreign ? `${f.currency} ${fmt(f.amount)}` : '',
         rate: foreign ? rate || null : null,
         amount,
-        ...guess(f.merchant),
+        ...(({ category, sub }) => ({ category, parts: sub ? [{ name: sub, amount }] : [] }))(guess(f.merchant)),
         dup: f.ref && (known.has(`${f.ref}|${amount}`) || (foreign && data.transactions.some((x) => x.ref === f.ref))),
       }
     }))
@@ -515,13 +522,22 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
       const i = ls.findIndex((l) => l.key === key)
       const half = Math.round((ls[i].amount / 2) * 100) / 100
       const a = { ...ls[i], amount: half, split: true }
-      const b = { ...ls[i], key: uid(), amount: Math.round((ls[i].amount - half) * 100) / 100, category: '', sub: '', split: true }
+      const b = { ...ls[i], key: uid(), amount: Math.round((ls[i].amount - half) * 100) / 100, category: '', parts: [], split: true }
       return [...ls.slice(0, i), a, b, ...ls.slice(i + 1)]
     })
+
+  // One expense, or one per sub-category when it is split across several.
+  const expand = (base, parts, total) =>
+    parts.length > 1
+      ? parts.map((x) => ({ ...base, id: uid(), sub: x.name, amount: Number(x.amount) || 0, note: [base.note, `Split bill (${fmt(total)} total)`].filter(Boolean).join(' · ') }))
+      : [{ ...base, id: uid(), amount: total, ...(parts[0] ? { sub: parts[0].name } : {}) }]
+  const partsOk = (parts, total) => parts.length < 2 || Math.abs(parts.reduce((a, x) => a + (Number(x.amount) || 0), 0) - total) < 0.01
 
   const saveSms = () => {
     const keep = lines.filter((l) => !l.dup && l.category && l.amount > 0)
     if (!keep.length) return
+    const bad = keep.find((l) => !partsOk(l.parts || [], l.amount))
+    if (bad) return say(`${bad.merchant}: the sub-category amounts must add up to ${fmt(bad.amount)}`)
     setData((d) => {
       const map = { ...(d.merchantMap || {}) }
       keep.forEach((l) => { map[l.merchant.toLowerCase()] = l.category })
@@ -530,7 +546,7 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
         merchantMap: map,
         transactions: [
           ...d.transactions,
-          ...keep.map((l) => ({ id: uid(), date: l.date, category: l.category, ...(l.sub ? { sub: l.sub } : {}), merchant: l.merchant, amount: l.amount, ref: l.ref, note: [l.original, l.split && 'Split bill'].filter(Boolean).join(' · ') })),
+          ...keep.flatMap((l) => expand({ date: l.date, category: l.category, merchant: l.merchant, ref: l.ref, note: [l.original, l.split && 'Split bill'].filter(Boolean).join(' · ') }, l.parts || [], l.amount)),
         ],
       }
     })
@@ -541,8 +557,9 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
     const amount = parseManual(String(manual.amount))
     if (!amount) return say('Enter the amount')
     if (!manual.category) return say('Pick a category')
-    setData((d) => ({ ...d, transactions: [...d.transactions, { id: uid(), date: manual.date, category: manual.category, ...(manual.sub ? { sub: manual.sub } : {}), merchant: manual.merchant.trim(), amount, ref: null, note: 'Entered by hand' }] }))
-    say(`Logged ${fmt(amount)} to ${manual.category}${manual.sub ? ` › ${manual.sub}` : ''}`)
+    if (!partsOk(manual.parts, amount)) return say(`The sub-category amounts must add up to ${fmt(amount)}`)
+    setData((d) => ({ ...d, transactions: [...d.transactions, ...expand({ date: manual.date, category: manual.category, merchant: manual.merchant.trim(), ref: null, note: 'Entered by hand' }, manual.parts, amount)] }))
+    say(`Logged ${fmt(amount)} to ${manual.category}${manual.parts.length ? ` › ${manual.parts.map((x) => x.name).join(', ')}` : ''}`)
     onClose()
   }
 
@@ -589,8 +606,8 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
                   <p className="mt-1 text-sm text-ink-soft">Already logged – it will be skipped.</p>
                 ) : (
                   <div className="mt-2">
-                    <CategoryChips value={l.category} onChange={(v) => setLine(l.key, { category: v, sub: '' })} recent={recent} all={catNames} />
-                    <SubChips subs={subsOf(l.category)} value={l.sub} onChange={(v) => setLine(l.key, { sub: v })} />
+                    <CategoryChips value={l.category} onChange={(v) => setLine(l.key, { category: v, parts: [] })} recent={recent} all={catNames} />
+                    <SubSplit subs={subsOf(l.category)} total={l.amount} value={l.parts || []} onChange={(v) => setLine(l.key, { parts: v })} />
                     <button onClick={() => split(l.key)} className="mt-2 text-[13px] font-bold text-reef">Split this bill across categories</button>
                   </div>
                 )}
@@ -611,8 +628,8 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
           <Field label="Amount (MVR)"><input className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
           <div className="mb-3">
             <span className="mb-1 block text-[13px] text-ink-soft">Category</span>
-            <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v, sub: '' })} recent={recent} all={catNames} />
-            <SubChips subs={subsOf(manual.category)} value={manual.sub} onChange={(v) => setManual({ ...manual, sub: v })} />
+            <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v, parts: [] })} recent={recent} all={catNames} />
+            <SubSplit subs={subsOf(manual.category)} total={parseManual(String(manual.amount)) || 0} value={manual.parts} onChange={(v) => setManual({ ...manual, parts: v })} />
           </div>
           <Field label="Where (optional)"><input className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
           <Field label="Date"><input type="date" className="input" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} /></Field>
@@ -657,15 +674,44 @@ function CategoryChips({ value, onChange, recent, all }) {
   )
 }
 
-/* ---------- sub-category chips (optional) ---------- */
-function SubChips({ subs, value, onChange }) {
+/* ---------- sub-categories: pick one, or several to split the amount ---------- */
+function SubSplit({ subs, total, value, onChange }) {
   if (!subs.length) return null
+  const even = (names) => {
+    const each = names.length ? Math.floor((total / names.length) * 100) / 100 : 0
+    return names.map((name, i) => ({ name, amount: i === names.length - 1 ? Math.round((total - each * (names.length - 1)) * 100) / 100 : each }))
+  }
+  const names = value.map((x) => x.name)
+  const toggle = (nm) => {
+    const next = names.includes(nm) ? names.filter((x) => x !== nm) : [...names, nm]
+    onChange(even(next))
+  }
+  const setAmt = (nm, v) => onChange(value.map((x) => (x.name === nm ? { ...x, amount: v } : x)))
+  const sum = value.reduce((a, x) => a + (Number(x.amount) || 0), 0)
+  const diff = Math.round((total - sum) * 100) / 100
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-l-2 border-shallow pl-2" role="radiogroup" aria-label="Sub-category">
-      {subs.map((x) => (
-        <button key={x} role="radio" aria-checked={value === x} onClick={() => onChange(value === x ? '' : x)}
-          className={`rounded-full border px-2.5 py-1 text-[13px] ${value === x ? 'border-reef bg-reef text-white' : 'border-line bg-white'}`}>{x}</button>
-      ))}
+    <div className="mt-2 border-l-2 border-shallow pl-2">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sub-categories">
+        {subs.map((x) => (
+          <button key={x} aria-pressed={names.includes(x)} onClick={() => toggle(x)}
+            className={`rounded-full border px-2.5 py-1 text-[13px] ${names.includes(x) ? 'border-reef bg-reef text-white' : 'border-line bg-white'}`}>{x}</button>
+        ))}
+      </div>
+      {value.length > 1 && (
+        <div className="mt-2 flex flex-col gap-1.5">
+          <p className="text-[12px] text-ink-soft">Split between {value.length} sub-categories:</p>
+          {value.map((x) => (
+            <label key={x.name} className="flex items-center gap-2 text-[14px]">
+              <span className="min-w-0 flex-1 truncate">{x.name}</span>
+              <input className="num w-24 rounded-md border border-line px-2 py-1 text-right" inputMode="decimal" value={x.amount}
+                aria-label={`Amount for ${x.name}`} onChange={(e) => setAmt(x.name, e.target.value)} />
+            </label>
+          ))}
+          <p className={`num text-[12px] ${Math.abs(diff) < 0.01 ? 'text-reef' : 'text-coral'}`}>
+            {Math.abs(diff) < 0.01 ? `Adds up to ${fmt(total)} ✓` : diff > 0 ? `${fmt(diff)} still to assign` : `${fmt(-diff)} too much`}
+          </p>
+        </div>
+      )}
     </div>
   )
 }
