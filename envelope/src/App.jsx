@@ -334,19 +334,24 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
   const [b, setB] = useState(String(cat.budget || ''))
   const [bill, setBill] = useState(isNew ? false : !!cat.bill)
   const [subs, setSubs] = useState(() => (cat.subs || []).map((x) => ({ name: x.name, budget: x.budget ? String(x.budget) : '' })))
-  const [newSub, setNewSub] = useState('')
-  // Adds what's typed in the box; "Fish, Vegetables, Rice" adds three at once.
-  const withPending = (list) => {
-    const names = newSub.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
-    const out = [...list]
-    for (const nm of names) if (!out.some((x) => x.name.toLowerCase() === nm.toLowerCase())) out.push({ name: nm, budget: '' })
-    return out
+  // Sub-category rows: pick how many (1–5, or add more), then type the names.
+  const blank = { name: '', budget: '' }
+  const setCount = (k) => {
+    if (k >= subs.length) return setSubs([...subs, ...Array.from({ length: k - subs.length }, () => ({ ...blank }))])
+    const dropped = subs.slice(k).filter((x) => x.name.trim())
+    if (dropped.length && !confirm(`Remove ${dropped.map((x) => x.name).join(', ')}?`)) return
+    setSubs(subs.slice(0, k))
   }
-  const addSub = () => {
-    if (!newSub.trim()) return
-    const next = withPending(subs)
-    if (next.length === subs.length) return say('Already added')
-    setSubs(next); setNewSub('')
+  // Clean list for saving: empty rows dropped, "Fish, Vegetables" in one box becomes two, duplicates merged.
+  const withPending = (list) => {
+    const out = []
+    for (const x of list) {
+      const names = x.name.split(/[,\n]/).map((y) => y.trim()).filter(Boolean)
+      names.forEach((nm, k) => {
+        if (!out.some((y) => y.name.toLowerCase() === nm.toLowerCase())) out.push({ name: nm, budget: k === 0 ? x.budget : '' })
+      })
+    }
+    return out
   }
   const [moveAmt, setMoveAmt] = useState(cat.left < 0 ? String(Math.round(-cat.left * 100) / 100) : '')
   const others = s.plan.categories.filter((c) => c.name !== name)
@@ -413,21 +418,29 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
       <div className="mb-3 rounded-xl border border-line p-3">
         <p className="font-bold">Sub-categories <span className="font-normal text-ink-soft">(optional)</span></p>
         <p className="text-[13px] text-ink-soft">Track what's inside this envelope, e.g. Groceries › Fish, Vegetables. Targets are a guide; the envelope budget above is what counts.</p>
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-[13px] text-ink-soft">How many?</span>
+          <div className="flex gap-1" role="group" aria-label="Number of sub-categories">
+            {[0, 1, 2, 3, 4, 5].map((k) => (
+              <button key={k} aria-pressed={subs.length === k} onClick={() => setCount(k)}
+                className={`h-9 w-9 rounded-full border text-[14px] font-bold ${subs.length === k ? 'border-ink bg-ink text-white' : 'border-line bg-white'}`}>{k}</button>
+            ))}
+          </div>
+        </div>
         {subs.length > 0 && (
-          <ul className="mt-2 flex flex-col gap-2">
+          <ul className="mt-3 flex flex-col gap-2">
             {subs.map((x, i) => (
               <li key={i} className="grid grid-cols-[1fr_6rem_2rem] items-center gap-2">
-                <input className="input" value={x.name} aria-label="Sub-category name" onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} />
-                <input className="input num" inputMode="decimal" placeholder="Target" value={x.budget} aria-label={`Target for ${x.name}`} onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, budget: e.target.value } : y)))} />
-                <button className="h-8 w-8 rounded-full text-ink-soft" aria-label={`Remove ${x.name}`} onClick={() => setSubs(subs.filter((_, j) => j !== i))}>✕</button>
+                <input className="input" value={x.name} placeholder={`Sub-category ${i + 1}`} aria-label={`Sub-category ${i + 1} name`}
+                  onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} />
+                <input className="input num" inputMode="decimal" placeholder="Target" value={x.budget} aria-label={`Target for sub-category ${i + 1}`}
+                  onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, budget: e.target.value } : y)))} />
+                <button className="h-8 w-8 rounded-full text-ink-soft" aria-label={`Remove sub-category ${i + 1}`} onClick={() => setSubs(subs.filter((_, j) => j !== i))}>✕</button>
               </li>
             ))}
           </ul>
         )}
-        <div className="mt-2 flex gap-2">
-          <input className="input flex-1" placeholder="Add sub-categories, e.g. Fish, Vegetables" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
-          <button onClick={addSub} className="rounded-xl border border-ink px-4 font-bold">Add</button>
-        </div>
+        <button onClick={() => setSubs([...subs, { ...blank }])} className="mt-2 text-[14px] font-bold text-reef">+ Add another sub-category</button>
         {subs.some((x) => Number(x.budget)) && (
           <p className="num mt-2 text-[12px] text-ink-soft">
             Targets add up to {fmt0(subs.reduce((a, x) => a + (Number(x.budget) || 0), 0))} of the {fmt0(Number(b) || 0)} budget.
@@ -691,6 +704,7 @@ function SubSplit({ subs, total, value, onChange }) {
   const diff = Math.round((total - sum) * 100) / 100
   return (
     <div className="mt-2 border-l-2 border-shallow pl-2">
+      {value.length < 2 && <p className="mb-1 text-[12px] text-ink-soft">Sub-category (optional) – tap 2 or more to split the amount</p>}
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sub-categories">
         {subs.map((x) => (
           <button key={x} aria-pressed={names.includes(x)} onClick={() => toggle(x)}
@@ -915,6 +929,7 @@ function Steps({ data, setData, month, say }) {
   const current = fund.saved < fund.target ? 0 : debts.length ? 1 : 2
   const [amt, setAmt] = useState('')
   const [newDebt, setNewDebt] = useState({ name: '', balance: '', payment: '' })
+  const [openDebt, setOpenDebt] = useState(null) // id of the loan whose details are open
 
   const addToFund = () => {
     const a = Number(amt); if (!a) return
@@ -970,12 +985,24 @@ function Steps({ data, setData, month, say }) {
                   <span className="font-bold">{d.name}{i === 0 && <span className="ml-2 text-[12px] font-normal text-reef">attack this one</span>}</span>
                   <span className="num font-display text-lg font-bold">{fmt0(d.balance)}</span>
                 </div>
-                <p className="num text-[13px] text-ink-soft">{d.payment ? `${fmt0(d.payment)}/month · about ${months} ${months === 1 ? 'month' : 'months'} to go` : 'No monthly payment set'}</p>
-                <button onClick={() => pay(d)} className="mt-2 rounded-lg border border-ink px-3 py-1.5 text-sm font-bold">Record a payment</button>
+                <p className="num text-[13px] text-ink-soft">
+                  {d.payment ? `${fmt0(d.payment)}/month · ${months} ${months === 1 ? 'payment' : 'payments'} to go` : 'No monthly payment set'}
+                  {d.payment ? ` · done ${monthLabel(shiftMonth(d.start && d.start > monthKey() ? d.start : monthKey(), months - 1))}` : ''}
+                </p>
+                {d.deadline && <p className="text-[13px] text-[#9a6a00]">Must be cleared by {monthLabel(d.deadline)}</p>}
+                {d.total > 0 && (
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-foam">
+                    <div className="h-full rounded-full bg-reef" style={{ width: `${Math.min(100, ((d.total - d.balance) / d.total) * 100)}%` }} />
+                  </div>
+                )}
+                <button onClick={() => setOpenDebt(d.id)} className="mt-2 rounded-lg border border-ink px-3 py-1.5 text-sm font-bold">Loan details & payments</button>
               </li>
             )
           })}
         </ul>
+        {openDebt && (data.debts || []).find((x) => x.id === openDebt) && (
+          <DebtSheet debt={data.debts.find((x) => x.id === openDebt)} setData={setData} say={say} onClose={() => setOpenDebt(null)} />
+        )}
         <details className="mt-3">
           <summary className="cursor-pointer text-sm text-ink-soft">Add a debt</summary>
           <div className="mt-2 grid grid-cols-3 gap-2">
@@ -987,6 +1014,151 @@ function Steps({ data, setData, month, say }) {
         </details>
       </div>
     </section>
+  )
+}
+
+/* ---------- one loan: details, edit, payments ---------- */
+// Yearly cost of a fixed-instalment loan: the monthly rate r where
+// principal = payment × (1 − (1 + r)^−n) / r, found by bisection.
+function yearlyCost(principal, payment, n) {
+  if (!(principal > 0 && payment > 0 && n > 0) || payment * n <= principal) return null
+  let lo = 0, hi = 1
+  for (let i = 0; i < 100; i++) {
+    const r = (lo + hi) / 2
+    const pv = (payment * (1 - Math.pow(1 + r, -n))) / r
+    if (pv > principal) lo = r; else hi = r
+  }
+  return ((lo + hi) / 2) * 12
+}
+
+function DebtSheet({ debt, setData, say, onClose }) {
+  const [edit, setEdit] = useState(!debt.total)
+  const [f, setF] = useState({
+    name: debt.name || '', lender: debt.lender || '', principal: debt.principal ? String(debt.principal) : '',
+    total: debt.total ? String(debt.total) : String(debt.balance || ''), balance: String(debt.balance ?? ''),
+    payment: debt.payment ? String(debt.payment) : '', term: debt.term ? String(debt.term) : '',
+    start: debt.start || shiftMonth(monthKey(), 1), deadline: debt.deadline || '',
+  })
+  const [payAmt, setPayAmt] = useState(String(debt.payment || ''))
+  const upd = (k) => (e) => setF({ ...f, [k]: e.target.value })
+
+  const total = Number(debt.total) || 0
+  const paid = total ? total - debt.balance : 0
+  const left = debt.payment ? Math.ceil(debt.balance / debt.payment) : null
+  const profit = debt.principal && total ? total - debt.principal : null
+  const yc = yearlyCost(Number(debt.principal), Number(debt.payment), Number(debt.term))
+  const end = debt.start && debt.term ? shiftMonth(debt.start, Number(debt.term) - 1) : null
+
+  const save = () => {
+    const n = (v) => Math.round((Number(v) || 0) * 100) / 100
+    if (!f.name.trim()) return say('Give the loan a name')
+    if (!n(f.balance)) return say('Enter what is still owed')
+    setData((d) => ({
+      ...d,
+      debts: d.debts.map((x) => (x.id === debt.id ? {
+        ...x, name: f.name.trim(), lender: f.lender.trim(), principal: n(f.principal), total: n(f.total), balance: n(f.balance),
+        payment: n(f.payment), term: Math.round(Number(f.term) || 0), start: f.start, deadline: f.deadline,
+      } : x)),
+    }))
+    setEdit(false); say('Loan details saved')
+  }
+  const pay = () => {
+    const a = Math.round((Number(payAmt) || 0) * 100) / 100
+    if (!a) return say('Enter the payment amount')
+    const before = debt.balance
+    const txId = uid()
+    setData((d) => ({
+      ...d,
+      debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: Math.max(0, Math.round((x.balance - a) * 100) / 100) } : x)),
+      transactions: [...d.transactions, { id: txId, date: today(), category: debt.name, merchant: 'Loan payment', amount: a, ref: null, note: '' }],
+    }))
+    say(`Paid ${fmt(a)} to ${debt.name}`, { label: 'Undo', fn: () => setData((d) => ({
+      ...d,
+      debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: before } : x)),
+      transactions: d.transactions.filter((t) => t.id !== txId),
+    })) })
+  }
+  const remove = () => {
+    if (!confirm(`Remove ${debt.name} from your debts? Your logged payments stay.`)) return
+    setData((d) => ({ ...d, debts: d.debts.filter((x) => x.id !== debt.id) })); onClose(); say('Debt removed')
+  }
+
+  const Row = ({ k, v, strong }) => (
+    <div className="flex justify-between gap-3 py-1.5 text-[14px]">
+      <span className="text-ink-soft">{k}</span>
+      <span className={`num text-right ${strong ? 'font-bold' : ''}`}>{v}</span>
+    </div>
+  )
+
+  return (
+    <Sheet title={debt.name} onClose={onClose}>
+      {!edit ? (
+        <>
+          <div className="grid grid-cols-2 gap-2 text-center">
+            <div className="rounded-xl bg-foam py-2"><p className="text-[12px] text-ink-soft">Still owed</p><p className="num font-display text-xl font-bold">{fmt0(debt.balance)}</p></div>
+            <div className="rounded-xl bg-shallow py-2"><p className="text-[12px] text-ink-soft">Paid so far</p><p className="num font-display text-xl font-bold">{fmt0(paid)}</p></div>
+          </div>
+          {total > 0 && (
+            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-foam">
+              <div className="h-full rounded-full bg-reef" style={{ width: `${Math.min(100, (paid / total) * 100)}%` }} />
+            </div>
+          )}
+          <div className="mt-3 divide-y divide-line">
+            {debt.lender && <Row k="Lender" v={debt.lender} />}
+            {debt.principal > 0 && <Row k="Cash received" v={fmt(debt.principal)} />}
+            {profit > 0 && <Row k="Profit / interest" v={fmt(profit)} />}
+            {total > 0 && <Row k="Total to repay" v={fmt(total)} strong />}
+            {debt.payment > 0 && <Row k="Monthly payment" v={fmt(debt.payment)} />}
+            {debt.term > 0 && <Row k="Term" v={`${debt.term} months`} />}
+            {debt.start && <Row k="First payment" v={monthLabel(debt.start)} />}
+            {end && <Row k="Last payment" v={monthLabel(end)} />}
+            {left != null && <Row k="Payments left" v={`${left}`} strong />}
+            {yc && <Row k="Real yearly cost" v={`about ${(yc * 100).toFixed(1)}%`} />}
+            {debt.deadline && <Row k="Must be cleared by" v={monthLabel(debt.deadline)} />}
+          </div>
+          {debt.deadline && debt.payment > 0 && (
+            <p className="mt-2 text-[13px] text-ink-soft">
+              At {fmt0(debt.payment)}/month it is cleared by {monthLabel(shiftMonth(debt.start && debt.start > monthKey() ? debt.start : monthKey(), left - 1))}
+              {shiftMonth(debt.start && debt.start > monthKey() ? debt.start : monthKey(), left - 1) > debt.deadline ? ' – after the deadline, pay more each month.' : ' – on time.'}
+            </p>
+          )}
+
+          <div className="mt-4 rounded-xl bg-foam p-3">
+            <p className="font-bold">Record a payment</p>
+            <div className="mt-2 flex gap-2">
+              <input className="input num flex-1" inputMode="decimal" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} aria-label="Payment amount" />
+              <button onClick={pay} className="rounded-xl bg-ink px-4 font-bold text-white">Pay</button>
+            </div>
+            <p className="mt-1 text-[12px] text-ink-soft">Logged as an expense in “{debt.name}” for today and taken off what you owe.</p>
+          </div>
+          <button onClick={() => setEdit(true)} className="mt-3 w-full rounded-xl border border-ink py-3 font-bold">Edit loan details</button>
+          <button onClick={remove} className="mt-2 w-full py-2 text-coral">Remove this debt</button>
+        </>
+      ) : (
+        <>
+          <Field label="Name"><input className="input" value={f.name} onChange={upd('name')} /></Field>
+          <Field label="Lender (optional)"><input className="input" placeholder="e.g. BML Islamic" value={f.lender} onChange={upd('lender')} /></Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Cash received"><input className="input num" inputMode="decimal" value={f.principal} onChange={upd('principal')} /></Field>
+            <Field label="Total to repay"><input className="input num" inputMode="decimal" value={f.total} onChange={upd('total')} /></Field>
+            <Field label="Monthly payment"><input className="input num" inputMode="decimal" value={f.payment} onChange={upd('payment')} /></Field>
+            <Field label="Term (months)"><input className="input num" inputMode="numeric" value={f.term} onChange={upd('term')} /></Field>
+            <Field label="Still owed now"><input className="input num" inputMode="decimal" value={f.balance} onChange={upd('balance')} /></Field>
+            <Field label="First payment"><input type="month" className="input" value={f.start} onChange={upd('start')} /></Field>
+          </div>
+          <Field label="Must be cleared by (optional)"><input type="month" className="input" value={f.deadline} onChange={upd('deadline')} /></Field>
+          {Number(f.principal) > 0 && Number(f.total) > 0 && (
+            <p className="num mb-2 text-[13px] text-ink-soft">
+              Profit / interest: {fmt(Number(f.total) - Number(f.principal))}
+              {Number(f.payment) > 0 && Number(f.term) > 0 && Math.abs(Number(f.payment) * Number(f.term) - Number(f.total)) > 1 &&
+                ` · note: ${fmt0(Number(f.payment))} × ${f.term} = ${fmt0(Number(f.payment) * Number(f.term))}, not ${fmt0(Number(f.total))}`}
+            </p>
+          )}
+          <button onClick={save} className="w-full rounded-xl bg-ink py-3 font-bold text-white">Save loan details</button>
+          {debt.total > 0 && <button onClick={() => setEdit(false)} className="mt-2 w-full py-2 text-ink-soft">Cancel</button>}
+        </>
+      )}
+    </Sheet>
   )
 }
 
@@ -1124,6 +1296,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
       >
         Delete all data on this device
       </button>
+      <p className="text-center text-[12px] text-ink-soft">EveryMVR · version 16 Dec 2026</p>
     </section>
   )
 }
