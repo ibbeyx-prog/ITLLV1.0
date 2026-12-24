@@ -8,3 +8,9 @@ Thumbs.db
 .env.*
 .vercel
 npm-debug.log*
+
+# Personal money data must never be committed
+*import*.json
+*backup*.json
+*expenses*.csv
+log.csv

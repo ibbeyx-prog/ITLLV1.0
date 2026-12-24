@@ -8,7 +8,8 @@ export const STARTER = {
   months: {},
   transactions: [],
   debts: [],
-  fund: { target: 15000, saved: 0 },
+  fund: { target: 15000, saved: 0, history: [] },
+  goals: [], // savings goals: { id, name, kind, target, saved, due: 'YYYY-MM', history: [{ id, date, amount, note }] }
   merchantMap: {},
 }
 
@@ -70,6 +71,53 @@ export const fmt0 = (n) => Math.round(n ?? 0).toLocaleString('en-US')
 // Bills are paid once a month (rent, utilities, loans…); everything else is everyday spending.
 const BILL_WORDS = /rent|water|electric|loan|kids school|school fee|tuition|internet|subscription|insurance|^gas$/i
 export const isBill = (c) => (c.kind ? c.kind === 'bill' : BILL_WORDS.test(c.name))
+// Savings envelopes move money into a goal (or the emergency fund); they are not spending.
+export const isSaving = (c) => c.kind === 'saving'
+
+// Colour dot per category: fixed palette slots by plan order, never cycled; grey after 8.
+const SLOTS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+export const catColor = (name, categories) => {
+  const i = (categories || []).findIndex((c) => c.name === name)
+  return i >= 0 && i < SLOTS.length ? SLOTS[i] : '#9fb3b1'
+}
+
+// Months from this month to `due` (YYYY-MM), counting both ends; at least 1.
+export const monthsUntil = (due, from = monthKey()) => {
+  if (!due) return null
+  const [y1, m1] = from.split('-').map(Number)
+  const [y2, m2] = due.split('-').map(Number)
+  return Math.max(1, (y2 * 12 + m2) - (y1 * 12 + m1) + 1)
+}
+export const goalMonthly = (g) => {
+  const n = monthsUntil(g.due)
+  const need = Math.max(0, (Number(g.target) || 0) - (Number(g.saved) || 0))
+  return n ? Math.ceil(need / n) : null
+}
+
+// Debt snowball: pay every minimum; when a debt is gone, add its payment to the
+// smallest one left. Returns the month the last debt is paid, or null.
+export function debtFreeMonth(debts, extra = 0) {
+  let list = (debts || []).filter((d) => d.balance > 0 && d.payment > 0).map((d) => ({ ...d }))
+  if (!list.length) return null
+  let month = monthKey()
+  let freed = extra
+  for (let i = 0; i < 600 && list.length; i++) {
+    list.sort((a, b) => a.balance - b.balance)
+    let pool = freed
+    for (const d of list) {
+      if (d.start && d.start > month) continue
+      d.balance -= d.payment
+    }
+    // extra money goes to the smallest debt
+    if (pool > 0 && list[0]) list[0].balance -= pool
+    const done = list.filter((d) => d.balance <= 0.005)
+    for (const d of done) freed += d.payment
+    list = list.filter((d) => d.balance > 0.005)
+    if (!list.length) return month
+    month = shiftMonth(month, 1)
+  }
+  return null
+}
 
 // Income is a list of entries per month (salary, side income…). Older backups
 // stored a single number in plan.income; treat that as one entry.
@@ -87,17 +135,19 @@ export function monthSummary(data, key) {
     const spent = spentBy[c.name] || 0
     const subSpent = {}
     for (const t of txs) if (t.category === c.name) subSpent[t.sub || ''] = (subSpent[t.sub || ''] || 0) + t.amount
-    return { ...c, subs: c.subs || [], subSpent, spent, left: c.budget - spent, bill: isBill(c) }
+    return { ...c, subs: c.subs || [], subSpent, spent, left: c.budget - spent, bill: isBill(c), saving: isSaving(c) }
   })
   // spending in categories that aren't in the plan
   for (const [name, spent] of Object.entries(spentBy)) {
-    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true, bill: false, subs: [], subSpent: {} })
+    if (!cats.find((c) => c.name === name)) cats.push({ name, budget: 0, spent, left: -spent, unplanned: true, bill: false, saving: false, subs: [], subSpent: {} })
   }
   const budgeted = plan.categories.reduce((s, c) => s + (Number(c.budget) || 0), 0)
-  const spent = txs.reduce((s, t) => s + t.amount, 0)
+  const savingNames = new Set(cats.filter((c) => c.saving).map((c) => c.name))
+  const saved = txs.filter((t) => savingNames.has(t.category)).reduce((s, t) => s + t.amount, 0)
+  const spent = txs.reduce((s, t) => s + t.amount, 0) - saved
   // "Safe to spend today": what's left in everyday envelopes, spread over the days left.
   const nowKey = monthKey()
-  const everyday = cats.filter((c) => !c.bill)
+  const everyday = cats.filter((c) => !c.bill && !c.saving)
   const everydayNames = new Set(everyday.map((c) => c.name))
   const t0 = today()
   const spentToday = key === nowKey ? txs.filter((t) => t.date === t0 && everydayNames.has(t.category)).reduce((a, t) => a + t.amount, 0) : 0
@@ -114,9 +164,10 @@ export function monthSummary(data, key) {
     cats,
     budgeted,
     spent,
+    saved,
     income: planIncome(plan),
     incomes: incomeList(plan),
     unassigned: Math.round((planIncome(plan) - budgeted) * 100) / 100,
-    left: planIncome(plan) - spent,
+    left: planIncome(plan) - spent - saved,
   }
 }
