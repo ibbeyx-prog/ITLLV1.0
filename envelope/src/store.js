@@ -97,7 +97,8 @@ export const goalMonthly = (g) => {
 // Debt snowball: pay every minimum; when a debt is gone, add its payment to the
 // smallest one left. Returns the month the last debt is paid, or null.
 export function debtFreeMonth(debts, extra = 0) {
-  let list = (debts || []).filter((d) => d.balance > 0 && d.payment > 0).map((d) => ({ ...d }))
+  // The house is Baby Step 6, so it stays out of the snowball.
+  let list = (debts || []).filter((d) => d.kind !== 'home' && d.balance > 0 && d.payment > 0).map((d) => ({ ...d }))
   if (!list.length) return null
   let month = monthKey()
   let freed = extra
