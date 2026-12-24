@@ -1041,9 +1041,10 @@ const STEPS = [
 function Plan({ data, setData, month, s, updatePlan, say }) {
   const fund = { target: 15000, saved: 0, ...(data.fund || {}) }
   const goals = data.goals || []
-  const debts = [...(data.debts || [])].filter((d) => d.balance > 0).sort((a, b) => a.balance - b.balance)
+  const debts = [...(data.debts || [])].filter((d) => d.kind !== 'home' && d.balance > 0).sort((a, b) => a.balance - b.balance)
+  const homes = (data.debts || []).filter((d) => d.kind === 'home' && d.balance > 0)
   const current = fund.saved < fund.target ? 0 : debts.length ? 1 : 2
-  const [newDebt, setNewDebt] = useState({ name: '', balance: '', payment: '' })
+  const [newDebt, setNewDebt] = useState({ name: '', balance: '', payment: '', home: false })
   const [openDebt, setOpenDebt] = useState(null)
   const [newGoal, setNewGoal] = useState(null) // form state while adding a goal
   const freeAt = useMemo(() => debtFreeMonth(data.debts), [data.debts])
@@ -1071,8 +1072,9 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
   }
   const add = () => {
     const b = Number(newDebt.balance); if (!newDebt.name.trim() || !b) return
-    setData((d) => ({ ...d, debts: [...(d.debts || []), { id: uid(), name: newDebt.name.trim(), balance: b, payment: Number(newDebt.payment) || 0 }] }))
-    setNewDebt({ name: '', balance: '', payment: '' })
+    setData((d) => ({ ...d, debts: [...(d.debts || []), { id: uid(), name: newDebt.name.trim(), balance: b, payment: Number(newDebt.payment) || 0, ...(newDebt.home ? { kind: 'home' } : {}) }] }))
+    say(newDebt.home ? `Added ${newDebt.name.trim()} as your home` : `Added ${newDebt.name.trim()}`)
+    setNewDebt({ name: '', balance: '', payment: '', home: false })
   }
 
   return (
@@ -1181,9 +1183,39 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
             <input className="input num col-span-2" inputMode="decimal" placeholder="Balance" value={newDebt.balance} onChange={(e) => setNewDebt({ ...newDebt, balance: e.target.value })} />
             <input className="input num" inputMode="decimal" placeholder="Monthly" value={newDebt.payment} onChange={(e) => setNewDebt({ ...newDebt, payment: e.target.value })} />
           </div>
+          <label className="mt-2 flex min-h-[44px] items-center gap-3 text-[14px]">
+            <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={newDebt.home} onChange={(e) => setNewDebt({ ...newDebt, home: e.target.checked })} />
+            <span>This is my home <span className="text-ink-soft">(kept out of the snowball, Baby Step 6)</span></span>
+          </label>
           <button onClick={add} className="mt-2 w-full rounded-xl border border-ink py-2 font-bold">Add debt</button>
         </details>
       </div>
+
+      {homes.map((h) => {
+        const left = h.payment ? Math.ceil(h.balance / h.payment) : null
+        const start = h.start && h.start > monthKey() ? h.start : monthKey()
+        const pct = h.total > 0 ? Math.min(100, ((h.total - h.balance) / h.total) * 100) : null
+        return (
+          <div key={h.id} className="rounded-2xl border border-line bg-white p-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="font-display text-lg font-bold">Your home</h2>
+              <span className="text-[13px] text-ink-soft">Baby Step 6</span>
+            </div>
+            <p className="font-bold">{h.name}</p>
+            <p className="num"><span className="font-display text-[22px] font-bold">{fmt0(h.balance)}</span> <span className="text-ink-soft">left to pay</span></p>
+            {pct != null && <div className="mt-2 h-3 overflow-hidden rounded-full bg-foam"><div className="h-full rounded-full bg-reef" style={{ width: `${pct}%` }} /></div>}
+            {left && (
+              <div className="mt-3 rounded-xl bg-shallow/70 px-4 py-3">
+                <p className="text-[13px] text-ink-soft">Yours outright by</p>
+                <p className="font-display text-[24px] leading-tight font-bold">{monthLabel(shiftMonth(start, left - 1))}</p>
+                <p className="num text-[13px] text-ink-soft">{fmt0(h.payment)} a month · {left} payments (about {Math.round(left / 12)} years)</p>
+              </div>
+            )}
+            <p className="mt-2 text-[13px] text-ink-soft">Keep paying the normal amount for now. Extra payments here come after the other debts are gone and the full emergency fund is saved.</p>
+            <button onClick={() => setOpenDebt(h.id)} className="mt-2 min-h-[44px] rounded-lg border border-ink px-3 text-sm font-bold">Details & payments</button>
+          </div>
+        )
+      })}
 
       <details className="rounded-2xl border border-line bg-white">
         <summary className="flex min-h-[48px] cursor-pointer flex-col justify-center px-4 py-2">
