@@ -5,3 +5,7 @@ dist-single
 *.local
 .env
 .env.*
+
+# Personal money data must never be committed
+*import*.json
+*backup*.json
