@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  useStore, uid, today, FX_TO_MVR, incomeList, catColor, monthsUntil, goalMonthly, debtFreeMonth, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
+  useStore, sanitizeData, cleanText, uid, today, FX_TO_MVR, incomeList, catColor, monthsUntil, goalMonthly, debtFreeMonth, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
 } from './store.js'
 import { parseSms, parseManual } from './sms.js'
 import Insights from './Insights.jsx'
@@ -44,7 +44,9 @@ export default function App() {
   // Opened from an iPhone Shortcut or the Android share sheet: ?sms=<bank message>
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
-    const sms = q.get('sms') || q.get('text')
+    // Text arrives from outside (a Shortcut, the share sheet, or any link), so keep it plain and short.
+    // It only pre-fills the Add sheet; nothing is saved until you tap Save.
+    const sms = cleanText(q.get('sms') || q.get('text') || '', 4000)
     if (sms) {
       setPrefill(sms)
       setAdding(true)
@@ -494,9 +496,9 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
 
   return (
     <Sheet title={isNew ? 'New category' : name} onClose={onClose}>
-      <Field label="Name"><input className="input" value={n} onChange={(e) => setN(e.target.value)} /></Field>
+      <Field label="Name"><input maxLength={80} className="input" value={n} onChange={(e) => setN(e.target.value)} /></Field>
       <Field label="Budget for the month (MVR)">
-        <input className="input num" inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} />
+        <input maxLength={14} className="input num" inputMode="decimal" value={b} onChange={(e) => setB(e.target.value)} />
       </Field>
       <label className="mb-3 flex items-center gap-3 rounded-xl bg-foam px-3 py-2.5">
         <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={bill} onChange={(e) => setBill(e.target.checked)} />
@@ -521,9 +523,9 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
           <ul className="mt-3 flex flex-col gap-2">
             {subs.map((x, i) => (
               <li key={i} className="grid grid-cols-[1fr_6rem_2rem] items-center gap-2">
-                <input className="input" value={x.name} placeholder={`Sub-category ${i + 1}`} aria-label={`Sub-category ${i + 1} name`}
+                <input maxLength={80} className="input" value={x.name} placeholder={`Sub-category ${i + 1}`} aria-label={`Sub-category ${i + 1} name`}
                   onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, name: e.target.value } : y)))} />
-                <input className="input num" inputMode="decimal" placeholder="Target" value={x.budget} aria-label={`Target for sub-category ${i + 1}`}
+                <input maxLength={14} className="input num" inputMode="decimal" placeholder="Target" value={x.budget} aria-label={`Target for sub-category ${i + 1}`}
                   onChange={(e) => setSubs(subs.map((y, j) => (j === i ? { ...y, budget: e.target.value } : y)))} />
                 <button className="h-8 w-8 rounded-full text-ink-soft" aria-label={`Remove sub-category ${i + 1}`} onClick={() => setSubs(subs.filter((_, j) => j !== i))}>✕</button>
               </li>
@@ -550,7 +552,7 @@ function EditSheet({ name, month, s, updatePlan, setData, onClose, say }) {
                 return <option key={c.name} value={c.name}>{c.name} ({fmt0(left)} left)</option>
               })}
             </select>
-            <input className="input num w-28" inputMode="decimal" placeholder="Amount" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} />
+            <input maxLength={14} className="input num w-28" inputMode="decimal" placeholder="Amount" value={moveAmt} onChange={(e) => setMoveAmt(e.target.value)} />
           </div>
           {from && <p className="num mt-1 text-[12px] text-ink-soft">You can move up to {fmt(Math.max(0, available))} from {from}.</p>}
           <button onClick={move} disabled={available <= 0} className="mt-2 w-full rounded-xl border border-ink py-2.5 font-bold disabled:opacity-40">Move money</button>
@@ -678,7 +680,7 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
       {mode === 'sms' ? (
         <>
           <button onClick={pasteClipboard} className="mb-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Paste bank SMS</button>
-          <textarea
+          <textarea maxLength={4000}
             className="input min-h-24"
             placeholder="…or paste here. One or more “Transaction from … was processed” messages"
             value={text}
@@ -691,7 +693,7 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
               <li key={l.key} className={`rounded-xl border p-3 ${l.dup ? 'border-line opacity-60' : 'border-line'}`}>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate font-bold">{l.merchant}</span>
-                  <input
+                  <input maxLength={14}
                     aria-label="Amount"
                     className="num w-24 rounded-md border border-line px-2 py-1 text-right"
                     inputMode="decimal"
@@ -728,13 +730,13 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
         <IncomeEditor s={monthSummary(data, month)} month={month} updatePlan={updatePlan} say={say} />
       ) : (
         <>
-          <Field label="Amount (MVR)"><input className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
+          <Field label="Amount (MVR)"><input maxLength={14} className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
           <div className="mb-3">
             <span className="mb-1 block text-[13px] text-ink-soft">Category</span>
             <CategoryChips value={manual.category} onChange={(v) => setManual({ ...manual, category: v, parts: [] })} recent={recent} all={catNames} />
             <SubSplit subs={subsOf(manual.category)} total={parseManual(String(manual.amount)) || 0} value={manual.parts} onChange={(v) => setManual({ ...manual, parts: v })} />
           </div>
-          <Field label="Where (optional)"><input className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
+          <Field label="Where (optional)"><input maxLength={80} className="input" value={manual.merchant} onChange={(e) => setManual({ ...manual, merchant: e.target.value })} /></Field>
           <Field label="Date"><input type="date" className="input" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} /></Field>
           <button onClick={saveManual} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Log expense</button>
         </>
@@ -807,7 +809,7 @@ function SubSplit({ subs, total, value, onChange }) {
           {value.map((x) => (
             <label key={x.name} className="flex items-center gap-2 text-[14px]">
               <span className="min-w-0 flex-1 truncate">{x.name}</span>
-              <input className="num w-24 rounded-md border border-line px-2 py-1 text-right" inputMode="decimal" value={x.amount}
+              <input maxLength={14} className="num w-24 rounded-md border border-line px-2 py-1 text-right" inputMode="decimal" value={x.amount}
                 aria-label={`Amount for ${x.name}`} onChange={(e) => setAmt(x.name, e.target.value)} />
             </label>
           ))}
@@ -1001,7 +1003,7 @@ function Activity({ s, setData, cats, say }) {
   return (
     <section className="flex flex-col gap-4">
       <div>
-        <input className="input w-full" type="search" placeholder="Search shop, category or amount" aria-label="Search activity" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input maxLength={80} className="input w-full" type="search" placeholder="Search shop, category or amount" aria-label="Search activity" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="mt-2 flex gap-2 overflow-x-auto" role="group" aria-label="Filter">
           {chips.map(([id, label]) => (
             <button key={id} onClick={() => setKind(id)} aria-pressed={kind === id}
@@ -1117,10 +1119,10 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
           <div className="mt-3 rounded-2xl border border-line bg-white p-4">
             <h3 className="font-display font-bold">New goal</h3>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <Field label="What for"><input className="input w-full" placeholder="Holiday trip" value={newGoal.name} onChange={(e) => setNewGoal({ ...newGoal, name: e.target.value })} /></Field>
-              <Field label="Amount (MVR)"><input className="input num w-full" inputMode="decimal" placeholder="20000" value={newGoal.target} onChange={(e) => setNewGoal({ ...newGoal, target: e.target.value })} /></Field>
+              <Field label="What for"><input maxLength={80} className="input w-full" placeholder="Holiday trip" value={newGoal.name} onChange={(e) => setNewGoal({ ...newGoal, name: e.target.value })} /></Field>
+              <Field label="Amount (MVR)"><input maxLength={14} className="input num w-full" inputMode="decimal" placeholder="20000" value={newGoal.target} onChange={(e) => setNewGoal({ ...newGoal, target: e.target.value })} /></Field>
               <Field label="By when"><input className="input w-full" type="month" value={newGoal.due} onChange={(e) => setNewGoal({ ...newGoal, due: e.target.value })} /></Field>
-              <Field label="Already saved"><input className="input num w-full" inputMode="decimal" placeholder="0" value={newGoal.saved} onChange={(e) => setNewGoal({ ...newGoal, saved: e.target.value })} /></Field>
+              <Field label="Already saved"><input maxLength={14} className="input num w-full" inputMode="decimal" placeholder="0" value={newGoal.saved} onChange={(e) => setNewGoal({ ...newGoal, saved: e.target.value })} /></Field>
             </div>
             {Number(newGoal.target) > 0 && newGoal.due && (
               <p className="num mt-2 text-[14px] text-ink-soft">That is about <b className="text-ink">{fmt0(goalMonthly({ target: Number(newGoal.target), saved: Number(newGoal.saved) || 0, due: newGoal.due }))} a month</b> for {monthsUntil(newGoal.due)} {monthsUntil(newGoal.due) === 1 ? 'month' : 'months'}.</p>
@@ -1179,9 +1181,9 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
         <details className="mt-3">
           <summary className="cursor-pointer text-sm text-ink-soft">Add a debt</summary>
           <div className="mt-2 grid grid-cols-3 gap-2">
-            <input className="input col-span-3" placeholder="Name" value={newDebt.name} onChange={(e) => setNewDebt({ ...newDebt, name: e.target.value })} />
-            <input className="input num col-span-2" inputMode="decimal" placeholder="Balance" value={newDebt.balance} onChange={(e) => setNewDebt({ ...newDebt, balance: e.target.value })} />
-            <input className="input num" inputMode="decimal" placeholder="Monthly" value={newDebt.payment} onChange={(e) => setNewDebt({ ...newDebt, payment: e.target.value })} />
+            <input maxLength={80} className="input col-span-3" placeholder="Name" value={newDebt.name} onChange={(e) => setNewDebt({ ...newDebt, name: e.target.value })} />
+            <input maxLength={14} className="input num col-span-2" inputMode="decimal" placeholder="Balance" value={newDebt.balance} onChange={(e) => setNewDebt({ ...newDebt, balance: e.target.value })} />
+            <input maxLength={14} className="input num" inputMode="decimal" placeholder="Monthly" value={newDebt.payment} onChange={(e) => setNewDebt({ ...newDebt, payment: e.target.value })} />
           </div>
           <label className="mt-2 flex min-h-[44px] items-center gap-3 text-[14px]">
             <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={newDebt.home} onChange={(e) => setNewDebt({ ...newDebt, home: e.target.checked })} />
@@ -1269,7 +1271,7 @@ function GoalCard({ goal, note, planned, month, onMove, onBudget, onTarget, onDe
         : suggest > 0 && <button onClick={() => onBudget(suggest)} className="mt-2 min-h-[44px] w-full rounded-xl bg-shallow font-bold">Add {fmt0(suggest)} to {monthLabel(month)} budget</button>)}
       {mode && mode !== 'history' ? (
         <div className="mt-2 flex gap-2">
-          <input autoFocus className="input num flex-1" inputMode="decimal" placeholder={mode === 'target' ? 'New target' : 'Amount'} aria-label={mode === 'target' ? 'New target' : mode === 'add' ? 'Amount to add' : 'Amount to take out'} value={amt} onChange={(e) => setAmt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+          <input maxLength={14} autoFocus className="input num flex-1" inputMode="decimal" placeholder={mode === 'target' ? 'New target' : 'Amount'} aria-label={mode === 'target' ? 'New target' : mode === 'add' ? 'Amount to add' : 'Amount to take out'} value={amt} onChange={(e) => setAmt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
           <button onClick={() => { setMode(null); setAmt('') }} className="min-h-[44px] rounded-xl border border-line px-3">Cancel</button>
           <button onClick={submit} className={`min-h-[44px] rounded-xl px-4 font-bold text-white ${mode === 'take' ? 'bg-coral' : 'bg-ink'}`}>{mode === 'add' ? 'Add' : mode === 'take' ? 'Take out' : 'Save'}</button>
         </div>
@@ -1405,7 +1407,7 @@ function DebtSheet({ debt, setData, say, onClose }) {
           <div className="mt-4 rounded-xl bg-foam p-3">
             <p className="font-bold">Record a payment</p>
             <div className="mt-2 flex gap-2">
-              <input className="input num flex-1" inputMode="decimal" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} aria-label="Payment amount" />
+              <input maxLength={14} className="input num flex-1" inputMode="decimal" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} aria-label="Payment amount" />
               <button onClick={pay} className="rounded-xl bg-ink px-4 font-bold text-white">Pay</button>
             </div>
             <p className="mt-1 text-[12px] text-ink-soft">Logged as an expense in “{debt.name}” for today and taken off what you owe.</p>
@@ -1415,14 +1417,14 @@ function DebtSheet({ debt, setData, say, onClose }) {
         </>
       ) : (
         <>
-          <Field label="Name"><input className="input" value={f.name} onChange={upd('name')} /></Field>
-          <Field label="Lender (optional)"><input className="input" placeholder="e.g. BML Islamic" value={f.lender} onChange={upd('lender')} /></Field>
+          <Field label="Name"><input maxLength={80} className="input" value={f.name} onChange={upd('name')} /></Field>
+          <Field label="Lender (optional)"><input maxLength={80} className="input" placeholder="e.g. BML Islamic" value={f.lender} onChange={upd('lender')} /></Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Cash received"><input className="input num" inputMode="decimal" value={f.principal} onChange={upd('principal')} /></Field>
-            <Field label="Total to repay"><input className="input num" inputMode="decimal" value={f.total} onChange={upd('total')} /></Field>
-            <Field label="Monthly payment"><input className="input num" inputMode="decimal" value={f.payment} onChange={upd('payment')} /></Field>
-            <Field label="Term (months)"><input className="input num" inputMode="numeric" value={f.term} onChange={upd('term')} /></Field>
-            <Field label="Still owed now"><input className="input num" inputMode="decimal" value={f.balance} onChange={upd('balance')} /></Field>
+            <Field label="Cash received"><input maxLength={14} className="input num" inputMode="decimal" value={f.principal} onChange={upd('principal')} /></Field>
+            <Field label="Total to repay"><input maxLength={14} className="input num" inputMode="decimal" value={f.total} onChange={upd('total')} /></Field>
+            <Field label="Monthly payment"><input maxLength={14} className="input num" inputMode="decimal" value={f.payment} onChange={upd('payment')} /></Field>
+            <Field label="Term (months)"><input maxLength={14} className="input num" inputMode="numeric" value={f.term} onChange={upd('term')} /></Field>
+            <Field label="Still owed now"><input maxLength={14} className="input num" inputMode="decimal" value={f.balance} onChange={upd('balance')} /></Field>
             <Field label="First payment"><input type="month" className="input" value={f.start} onChange={upd('start')} /></Field>
           </div>
           <Field label="Must be cleared by (optional)"><input type="month" className="input" value={f.deadline} onChange={upd('deadline')} /></Field>
@@ -1492,8 +1494,8 @@ function IncomeEditor({ s, month, updatePlan, say }) {
         ))}
       </div>
       <div className="mt-2 grid grid-cols-[1fr_7rem] gap-2">
-        <input className="input" placeholder="Source (e.g. Side job)" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source" />
-        <input className="input num" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
+        <input maxLength={80} className="input" placeholder="Source (e.g. Side job)" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source" />
+        <input maxLength={14} className="input num" inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
       </div>
       <input type="date" className="input mt-2" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Date received" />
       <button onClick={add} className="mt-2 w-full rounded-xl bg-ink py-3 font-bold text-white">Add income</button>
@@ -1528,10 +1530,11 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
   const importJson = async (e) => {
     const f = e.target.files?.[0]; if (!f) return
     try {
+      if (f.size > 20 * 1024 * 1024) throw new Error('too big')
       const j = JSON.parse(await f.text())
-      if (j.app !== 'envelope' || !j.months) throw new Error()
+      if (j?.app !== 'envelope' || !j.months) throw new Error()
       if (!confirm('Replace everything on this phone with the backup?')) return
-      setData({ ...structuredClone(STARTER), ...j }); say('Backup restored')
+      setData(sanitizeData(j)); say('Backup restored')
     } catch { say('That file is not an EveryMVR backup') }
     e.target.value = ''
   }
@@ -1544,7 +1547,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
         <div className="mt-4" />
         <Field label="Starter emergency fund goal (MVR)">
           <div className="flex gap-2">
-            <input className="input num flex-1" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
+            <input maxLength={14} className="input num flex-1" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} />
             <button className="rounded-xl bg-ink px-4 font-bold text-white" onClick={() => { setData((d) => ({ ...d, fund: { ...(d.fund || {}), saved: d.fund?.saved || 0, target: Number(target) || 0 } })); say('Goal saved') }}>Save</button>
           </div>
         </Field>

@@ -1,5 +1,5 @@
 // Parses BML-style card SMS:
-// "Transaction from 4172 on 29/11/26 at 21:56:56 for MVR902.00 at NEW CHAIN PERSONAL CARE was processed. Reference No:112939037036, Approval Code:445258."
+// "Transaction from 1234 on 01/01/27 at 12:00:00 for MVR100.00 at EXAMPLE SHOP was processed. Reference No:000000000000, Approval Code:000000." (made-up example)
 const TX = /Transactions? from \d+ on (\d{2})\/(\d{2})\/(\d{2,4}) at (\d{2}:\d{2}:\d{2}) for ([A-Z]{3})\s?([\d,]+(?:\.\d+)?) at ([\s\S]+?)\s+was processed\.?\s*Reference No:\s*(\d+)/gi
 
 const titleCase = (s) =>
