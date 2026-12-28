@@ -1,6 +1,6 @@
 // Offline support: keep the app shell so EveryMVR opens without a connection.
 // Pages: network first, fall back to the saved copy. Built files: saved copy first.
-const CACHE = 'everymvr-v2'
+const CACHE = 'everymvr-v3'
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])))
   self.skipWaiting()
