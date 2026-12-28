@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  useStore, sanitizeData, cleanText, uid, today, FX_TO_MVR, incomeList, catColor, monthsUntil, goalMonthly, debtFreeMonth, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
+  useStore, debtCategory, sanitizeData, cleanText, uid, today, FX_TO_MVR, incomeList, catColor, monthsUntil, goalMonthly, debtFreeMonth, monthKey, shiftMonth, monthLabel, daysLeft, fmt, fmt0, monthSummary, STARTER, STARTER_CATEGORIES,
 } from './store.js'
 import { parseSms, parseManual } from './sms.js'
 import Insights from './Insights.jsx'
@@ -25,6 +25,19 @@ export function moveGoal(d, goalId, amount, note, txId) {
     return { ...d, fund: { ...f, saved: Math.round(((f.saved || 0) + amount) * 100) / 100, history: [...(f.history || []), entry] } }
   }
   return { ...d, goals: (d.goals || []).map((g) => (g.id === goalId ? { ...g, saved: Math.round(((g.saved || 0) + amount) * 100) / 100, history: [...(g.history || []), entry] } : g)) }
+}
+
+// Make sure this month's plan has an envelope for `name`; if it does, make room for
+// `amount` more (budget never goes below what is already spent plus the new amount).
+export function ensureEnvelope(d, name, amount, extra) {
+  const m = today().slice(0, 7)
+  const plan = d.months[m] || { income: 0, categories: [] }
+  const spent = d.transactions.filter((t) => t.date.startsWith(m) && t.category.toLowerCase() === name.toLowerCase()).reduce((a, t) => a + t.amount, 0)
+  const i = plan.categories.findIndex((c) => c.name.toLowerCase() === name.toLowerCase())
+  const categories = [...plan.categories]
+  if (i < 0) categories.push({ name, budget: amount, ...extra })
+  else categories[i] = { ...categories[i], budget: Math.max(Number(categories[i].budget) || 0, spent + amount) }
+  return { ...d, months: { ...d.months, [m]: { ...plan, categories } } }
 }
 
 // Nudge a backup every 2 weeks once there is real data to lose.
@@ -71,8 +84,8 @@ export default function App() {
     const a = Math.round(amount * 100) / 100
     if (!(a > 0)) return
     const txId = uid()
-    setData((d) => moveGoal({ ...d, transactions: [...d.transactions, { id: txId, date: today(), category: c.name, merchant: 'Set aside', amount: a, ref: null, note: '', goalId: c.goalId }] }, c.goalId, a, `${monthLabel(month)} · from budget`, txId))
-    say(`Set aside ${fmt0(a)} for ${c.name}`, { label: 'Undo', fn: () => setData((d) => moveGoal({ ...d, transactions: d.transactions.filter((t) => t.id !== txId) }, c.goalId, -a, 'Undo')) })
+    setData((d) => ({ ...d, transactions: [...d.transactions, { id: txId, date: today(), category: c.name, merchant: 'Set aside', amount: a, ref: null, note: '', goalId: c.goalId }] }))
+    say(`Set aside ${fmt0(a)} for ${c.name}`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== txId) })) })
   }
 
   const updatePlan = (fn) =>
@@ -271,6 +284,9 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, onIncome, onSetAsi
   const urgency = (c) => (c.left < -0.005 ? -1 : c.budget > 0 && c.left <= 0.005 ? 3 : c.budget > 0 ? Math.max(0, c.left) / c.budget : 2)
   const everyday = s.cats.filter((c) => !c.bill && !c.saving).sort((x, y) => urgency(x) - urgency(y))
   const savings = s.cats.filter((c) => c.saving)
+  // goals (and the emergency fund) with nothing planned this month still show here
+  const allGoals = [{ ...(data.fund || { target: 15000, saved: 0 }), id: 'efund', name: 'Emergency fund' }, ...(data.goals || [])]
+  const unbudgeted = allGoals.filter((g) => !savings.some((c) => c.goalId === g.id) && !(g.target > 0 && (g.saved || 0) >= g.target))
   const bills = s.cats.filter((c) => c.bill)
   const paid = bills.filter((c) => c.budget > 0 && c.left <= 0.005)
   const unpaid = bills.filter((c) => !paid.includes(c))
@@ -284,14 +300,28 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, onIncome, onSetAsi
         {everyday.map((c) => <Envelope key={c.name} c={c} dl={dl} onOpen={onOpen} />)}
       </ul>
 
-      {savings.length > 0 && (
+      {(savings.length > 0 || unbudgeted.length > 0) && (
         <>
           <h2 className="mt-6 mb-2 flex items-baseline justify-between">
             <span className="font-display text-lg font-bold">Savings</span>
-            <span className="num text-[13px] text-ink-soft">{fmt0(s.saved)} of {fmt0(savings.reduce((a, c) => a + (Number(c.budget) || 0), 0))} set aside</span>
+            <span className="num text-[13px] text-ink-soft">{savings.length ? `${fmt0(s.saved)} of ${fmt0(savings.reduce((a, c) => a + (Number(c.budget) || 0), 0))} set aside` : ''}</span>
           </h2>
           <ul className="flex flex-col gap-2">
             {savings.map((c) => <SavingRow key={c.name} c={c} goal={c.goalId === 'efund' ? { ...(data.fund || {}), name: 'Emergency fund' } : (data.goals || []).find((g) => g.id === c.goalId)} onOpen={onOpen} onSetAside={onSetAside} />)}
+            {unbudgeted.map((g) => (
+              <li key={g.id} className="rounded-2xl border border-dashed border-line bg-white px-4 py-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-bold">{g.name}</span>
+                  <span className="num text-[13px] text-ink-soft">{fmt0(g.saved || 0)} of {fmt0(g.target || 0)} saved</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-foam"><div className="h-full rounded-full bg-reef" style={{ width: `${g.target > 0 ? Math.min(100, ((g.saved || 0) / g.target) * 100) : 0}%` }} /></div>
+                <button onClick={() => {
+                  const amt = goalMonthly(g) ?? Math.max(0, Math.ceil((g.target - (g.saved || 0)) / 6))
+                  updatePlan((p) => ({ ...p, categories: [...p.categories, { name: p.categories.some((c) => c.name === g.name) ? `${g.name} (saving)` : g.name, budget: amt, kind: 'saving', goalId: g.id }] }))
+                  say(`Added ${g.name} to ${monthLabel(month)} with ${fmt0(amt)}`)
+                }} className="mt-2 min-h-[44px] w-full rounded-xl bg-shallow font-bold">Save for this in {monthLabel(month)}</button>
+              </li>
+            ))}
           </ul>
         </>
       )}
@@ -865,11 +895,9 @@ function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, sho
           <button
             className="rounded-lg border border-coral px-3 text-sm text-coral"
             onClick={() => {
-              // a "set aside" entry also comes back out of its goal
-              const out = (d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) })
-              const back = (d) => ({ ...d, transactions: [...d.transactions, t] })
-              setData((d) => (t.goalId ? moveGoal(out(d), t.goalId, -t.amount, 'Budget entry deleted') : out(d)))
-              say(`Deleted ${fmt(t.amount)}`, { label: 'Undo', fn: () => setData((d) => (t.goalId ? moveGoal(back(d), t.goalId, t.amount, 'Restored') : back(d))) })
+              // loans and goals linked to this entry are put back automatically
+              setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) }))
+              say(`Deleted ${fmt(t.amount)}`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: [...d.transactions, t] })) })
             }}
           >
             Delete
@@ -1055,6 +1083,22 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
   const plannedFor = (goalId) => s.plan.categories.find((c) => c.kind === 'saving' && c.goalId === goalId)
 
   const move = (goalId, amount, note) => setData((d) => moveGoal(d, goalId, amount, note))
+  // Money saved from this month's income is a "Set aside" entry in the Budget, so it
+  // shows there and lowers what is left to spend; the goal follows it automatically.
+  const addMoney = (goalId, name, amount, fromBudget) => {
+    const a = Math.round(amount * 100) / 100
+    if (!fromBudget) { move(goalId, a, 'Already had'); return say(`Added ${fmt0(a)} to ${name}`) }
+    const m = today().slice(0, 7)
+    const cats = (data.months[m] || { categories: [] }).categories
+    let cat = cats.find((c) => c.kind === 'saving' && c.goalId === goalId)?.name
+    if (!cat) cat = cats.some((c) => c.name.toLowerCase() === name.toLowerCase()) ? `${name} (saving)` : name
+    const txId = uid()
+    setData((d) => ({
+      ...ensureEnvelope(d, cat, a, { kind: 'saving', goalId }),
+      transactions: [...d.transactions, { id: txId, date: today(), category: cat, merchant: 'Set aside', amount: a, ref: null, note: '', goalId }],
+    }))
+    say(`Set aside ${fmt0(a)} for ${name} · shows in ${monthLabel(m)} budget`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== txId) })) })
+  }
   const addToBudget = (goalId, name, amount) => {
     if (plannedFor(goalId)) return
     let label = name
@@ -1087,6 +1131,7 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
         planned={plannedFor('efund')}
         month={month}
         onMove={(a, note) => move('efund', a, note)}
+        onAdd={(a, fromBudget) => addMoney('efund', 'Emergency fund', a, fromBudget)}
         onBudget={(a) => addToBudget('efund', 'Emergency fund', a)}
         onTarget={(t) => setData((d) => ({ ...d, fund: { ...fund, target: t } }))}
       />
@@ -1104,6 +1149,7 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
                 planned={plannedFor(g.id)}
                 month={month}
                 onMove={(a, note) => move(g.id, a, note)}
+                onAdd={(a, fromBudget) => addMoney(g.id, g.name, a, fromBudget)}
                 onBudget={(a) => addToBudget(g.id, g.name, a)}
                 onTarget={(t) => setData((d) => ({ ...d, goals: d.goals.map((x) => (x.id === g.id ? { ...x, target: t } : x)) }))}
                 onDelete={() => {
@@ -1176,7 +1222,7 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
           })}
         </ul>
         {openDebt && (data.debts || []).find((x) => x.id === openDebt) && (
-          <DebtSheet debt={data.debts.find((x) => x.id === openDebt)} setData={setData} say={say} onClose={() => setOpenDebt(null)} />
+          <DebtSheet debt={data.debts.find((x) => x.id === openDebt)} catNames={[...new Set(Object.values(data.months).flatMap((p) => p.categories.map((c) => c.name)))]} setData={setData} say={say} onClose={() => setOpenDebt(null)} />
         )}
         <details className="mt-3">
           <summary className="cursor-pointer text-sm text-ink-soft">Add a debt</summary>
@@ -1238,9 +1284,10 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
 }
 
 /* ---------- one savings goal (or the emergency fund) ---------- */
-function GoalCard({ goal, note, planned, month, onMove, onBudget, onTarget, onDelete }) {
+function GoalCard({ goal, note, planned, month, onMove, onAdd, onBudget, onTarget, onDelete }) {
   const [mode, setMode] = useState(null) // 'add' | 'take' | 'target' | 'history'
   const [amt, setAmt] = useState('')
+  const [fromBudget, setFromBudget] = useState(true)
   const saved = goal.saved || 0
   const pct = goal.target > 0 ? Math.min(100, (saved / goal.target) * 100) : 0
   const done = goal.target > 0 && saved >= goal.target
@@ -1249,7 +1296,7 @@ function GoalCard({ goal, note, planned, month, onMove, onBudget, onTarget, onDe
   const submit = () => {
     const a = Number(amt)
     if (!(a > 0)) return
-    if (mode === 'add') onMove(a, 'Added')
+    if (mode === 'add') onAdd(a, fromBudget)
     if (mode === 'take') onMove(-Math.min(a, saved), 'Taken out')
     if (mode === 'target') onTarget(a)
     setAmt(''); setMode(null)
@@ -1275,6 +1322,15 @@ function GoalCard({ goal, note, planned, month, onMove, onBudget, onTarget, onDe
           <button onClick={() => { setMode(null); setAmt('') }} className="min-h-[44px] rounded-xl border border-line px-3">Cancel</button>
           <button onClick={submit} className={`min-h-[44px] rounded-xl px-4 font-bold text-white ${mode === 'take' ? 'bg-coral' : 'bg-ink'}`}>{mode === 'add' ? 'Add' : mode === 'take' ? 'Take out' : 'Save'}</button>
         </div>
+      ) : null}
+      {mode === 'add' && (
+        <label className="mt-1 flex min-h-[44px] items-center gap-3 text-[14px]">
+          <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={fromBudget} onChange={(e) => setFromBudget(e.target.checked)} />
+          <span>{fromBudget ? `From this month's money (shows in the Budget)` : 'Money I already had (not from this month)'}</span>
+        </label>
+      )}
+      {mode && mode !== 'history' ? (
+        null
       ) : (
         <div className="mt-2 flex flex-wrap gap-2 text-[14px]">
           <button onClick={() => setMode('add')} className="min-h-[44px] rounded-xl border border-ink px-4 font-bold">Add money</button>
@@ -1312,13 +1368,14 @@ function yearlyCost(principal, payment, n) {
   return ((lo + hi) / 2) * 12
 }
 
-function DebtSheet({ debt, setData, say, onClose }) {
+function DebtSheet({ debt, setData, say, onClose, catNames = [] }) {
   const [edit, setEdit] = useState(!debt.total)
   const [f, setF] = useState({
     name: debt.name || '', lender: debt.lender || '', principal: debt.principal ? String(debt.principal) : '',
     total: debt.total ? String(debt.total) : String(debt.balance || ''), balance: String(debt.balance ?? ''),
     payment: debt.payment ? String(debt.payment) : '', term: debt.term ? String(debt.term) : '',
     start: debt.start || shiftMonth(monthKey(), 1), deadline: debt.deadline || '',
+    category: debtCategory(debt),
   })
   const [payAmt, setPayAmt] = useState(String(debt.payment || ''))
   const upd = (k) => (e) => setF({ ...f, [k]: e.target.value })
@@ -1339,6 +1396,8 @@ function DebtSheet({ debt, setData, say, onClose }) {
       debts: d.debts.map((x) => (x.id === debt.id ? {
         ...x, name: f.name.trim(), lender: f.lender.trim(), principal: n(f.principal), total: n(f.total), balance: n(f.balance),
         payment: n(f.payment), term: Math.round(Number(f.term) || 0), start: f.start, deadline: f.deadline,
+        // renaming must not unlink payments already logged under the old name
+        category: f.category || x.category || x.name,
       } : x)),
     }))
     setEdit(false); say('Loan details saved')
@@ -1346,18 +1405,14 @@ function DebtSheet({ debt, setData, say, onClose }) {
   const pay = () => {
     const a = Math.round((Number(payAmt) || 0) * 100) / 100
     if (!a) return say('Enter the payment amount')
-    const before = debt.balance
+    // One entry in this month's budget; the loan balance follows it automatically.
     const txId = uid()
+    const cat = debtCategory(debt)
     setData((d) => ({
-      ...d,
-      debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: Math.max(0, Math.round((x.balance - a) * 100) / 100) } : x)),
-      transactions: [...d.transactions, { id: txId, date: today(), category: debt.name, merchant: 'Loan payment', amount: a, ref: null, note: '' }],
+      ...ensureEnvelope(d, cat, a, { kind: 'bill' }),
+      transactions: [...d.transactions, { id: txId, date: today(), category: cat, merchant: 'Loan payment', amount: a, ref: null, note: '', debtId: debt.id }],
     }))
-    say(`Paid ${fmt(a)} to ${debt.name}`, { label: 'Undo', fn: () => setData((d) => ({
-      ...d,
-      debts: d.debts.map((x) => (x.id === debt.id ? { ...x, balance: before } : x)),
-      transactions: d.transactions.filter((t) => t.id !== txId),
-    })) })
+    say(`Paid ${fmt(a)} to ${debt.name} · logged under ${cat}`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== txId) })) })
   }
   const remove = () => {
     if (!confirm(`Remove ${debt.name} from your debts? Your logged payments stay.`)) return
@@ -1410,7 +1465,7 @@ function DebtSheet({ debt, setData, say, onClose }) {
               <input maxLength={14} className="input num flex-1" inputMode="decimal" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} aria-label="Payment amount" />
               <button onClick={pay} className="rounded-xl bg-ink px-4 font-bold text-white">Pay</button>
             </div>
-            <p className="mt-1 text-[12px] text-ink-soft">Logged as an expense in “{debt.name}” for today and taken off what you owe.</p>
+            <p className="mt-1 text-[12px] text-ink-soft">Logged in your budget under “{debtCategory(debt)}” and taken off what you owe. Payments you log in the Budget under “{debtCategory(debt)}” (by SMS or by hand) come off automatically too.</p>
           </div>
           <button onClick={() => setEdit(true)} className="mt-3 w-full rounded-xl border border-ink py-3 font-bold">Edit loan details</button>
           <button onClick={remove} className="mt-2 w-full py-2 text-coral">Remove this debt</button>
@@ -1428,6 +1483,12 @@ function DebtSheet({ debt, setData, say, onClose }) {
             <Field label="First payment"><input type="month" className="input" value={f.start} onChange={upd('start')} /></Field>
           </div>
           <Field label="Must be cleared by (optional)"><input type="month" className="input" value={f.deadline} onChange={upd('deadline')} /></Field>
+          <Field label="Budget category for its payments">
+            <select className="input w-full" value={f.category} onChange={upd('category')}>
+              {[...new Set([f.category, ...catNames])].filter(Boolean).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Field>
+          <p className="text-[12px] text-ink-soft">Any expense in this category lowers what you owe; deleting it puts it back.</p>
           {Number(f.principal) > 0 && Number(f.total) > 0 && (
             <p className="num mb-2 text-[13px] text-ink-soft">
               Profit / interest: {fmt(Number(f.total) - Number(f.principal))}
