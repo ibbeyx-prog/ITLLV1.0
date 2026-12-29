@@ -23,7 +23,7 @@ EveryMVR is a static web app. Vercel serves only the built files in `envelope/di
 | Personal data in git | `.gitignore` blocks `*import*.json`, `*backup*.json`, `*expenses*.csv`, `log.csv`. The one real SMS example in `sms.js` was replaced with a made-up one. |
 | XSS | React escapes all text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or `javascript:` links. Strict Content-Security-Policy blocks any injected or outside script. |
 | Input checking | Every change, backup file and stored value is rebuilt by `sanitizeData()` in `store.js`: known fields only, plain text with length limits, finite non-negative amounts, valid dates, no `__proto__` keys. Text boxes have length limits. Backups over 20 MB are refused. `?sms=` links only pre-fill the Add sheet; nothing saves until you tap Save. |
-| Security headers | Set in `vercel.json`: CSP, HSTS, X-Content-Type-Options, X-Frame-Options DENY, Referrer-Policy no-referrer, Permissions-Policy, COOP, CORP. |
+| Security headers | Set in `envelope/vercel.json` (used, because the Vercel Root Directory is `envelope`) and mirrored in the top-level `vercel.json`: CSP, HSTS, X-Content-Type-Options, X-Frame-Options DENY, Referrer-Policy no-referrer, Permissions-Policy, COOP, CORP. |
 | Third parties | None. Fonts are bundled (no Google Fonts), no analytics, no CDNs. |
 | Debug mode | Production build only: no source maps, no console logging, React production mode. |
 | Dependencies | React 19, Vite 8, Tailwind 4 (latest). `npm audit`: 0 vulnerabilities. |
