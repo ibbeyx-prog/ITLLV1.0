@@ -1627,7 +1627,12 @@ function SavingsTotal({ data, month, onFix, compact = false }) {
   const thisMonth = ledger.filter((h) => h.date.startsWith(month))
   const added = thisMonth.filter((h) => h.amount > 0).reduce((a, h) => a + h.amount, 0)
   const taken = thisMonth.filter((h) => h.amount < 0).reduce((a, h) => a - h.amount, 0)
-  const loose = ledger.filter((h) => ledgerKind(h) === 'Not in budget')
+  // Money moved outside any budget, per fund. A "Taken out" that cancels an earlier
+  // "Added" leaves nothing to count, so the fix button only shows while the net is positive.
+  const looseNet = {}
+  for (const h of ledger) if (!h.txId && !/already/i.test(h.note || '')) looseNet[h.goalId] = (looseNet[h.goalId] || 0) + h.amount
+  const canFix = (h) => ledgerKind(h) === 'Not in budget' && (looseNet[h.goalId] || 0) >= h.amount - 0.005
+  const loose = ledger.filter(canFix)
   if (compact) return (
     <p className="num text-[13px] text-ink-soft">{fmt0(total)} saved in total{added || taken ? ` · this month +${fmt0(added)}${taken ? ` −${fmt0(taken)}` : ''}` : ''}</p>
   )
@@ -1654,8 +1659,8 @@ function SavingsTotal({ data, month, onFix, compact = false }) {
                     <span className={`num shrink-0 font-bold ${h.amount < 0 ? 'text-coral' : ''}`}>{h.amount < 0 ? '−' : '+'}{fmt0(Math.abs(h.amount))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`text-[12px] ${kind === 'Not in budget' ? 'font-bold text-[#9a6a00]' : 'text-ink-soft'}`}>{kind}</span>
-                    {(kind === 'Not in budget' || kind === 'Already had') && onFix && (
+                    <span className={`text-[12px] ${canFix(h) ? 'font-bold text-[#9a6a00]' : 'text-ink-soft'}`}>{kind === 'Not in budget' && !canFix(h) ? 'Cancelled out by a "Taken out"' : kind}</span>
+                    {(canFix(h) || kind === 'Already had') && onFix && (
                       <button onClick={() => onFix(h)} className={`min-h-[40px] shrink-0 rounded-lg px-3 text-[13px] font-bold ${kind === 'Not in budget' ? 'border border-ink' : 'text-reef underline'}`}>Count in {shortMonth(h.date)} budget</button>
                     )}
                   </div>
