@@ -18,8 +18,8 @@ const TABS = [
   { id: 'plan', label: 'Plan' },
 ]
 // Money into (+) or out of (−) a goal; goalId 'efund' is the emergency fund.
-export function moveGoal(d, goalId, amount, note, txId) {
-  const entry = { id: uid(), date: today(), amount, note, ...(txId ? { txId } : {}) }
+export function moveGoal(d, goalId, amount, note, txId, date) {
+  const entry = { id: uid(), date: date || today(), amount, note, ...(txId ? { txId } : {}) }
   if (goalId === 'efund') {
     const f = d.fund || { target: 15000, saved: 0 }
     return { ...d, fund: { ...f, saved: Math.round(((f.saved || 0) + amount) * 100) / 100, history: [...(f.history || []), entry] } }
@@ -1359,31 +1359,35 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
   const totalDebt = debts.reduce((a, d) => a + d.balance, 0)
   const plannedFor = (goalId) => s.plan.categories.find((c) => c.kind === 'saving' && c.goalId === goalId)
 
-  const move = (goalId, amount, note) => setData((d) => moveGoal(d, goalId, amount, note))
+  const move = (goalId, amount, note, date) => setData((d) => moveGoal(d, goalId, amount, note, undefined, date))
+  const when = (date) => (/^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : dateFor(month))
   // Money saved from this month's income is a "Set aside" entry in the Budget, so it
   // shows there and lowers what is left to spend; the goal follows it automatically.
-  const addMoney = (goalId, name, amount, fromBudget) => {
+  const addMoney = (goalId, name, amount, fromBudget, date) => {
     const a = Math.round(amount * 100) / 100
-    if (!fromBudget) { move(goalId, a, 'Already had'); return say(`Added ${fmt0(a)} to ${name}`) }
-    const m = month
+    const day = when(date)
+    if (!fromBudget) { move(goalId, a, 'Already had', day); return say(`Added ${fmt0(a)} to ${name}`) }
+    const m = day.slice(0, 7)
     const cats = (data.months[m] || { categories: [] }).categories
     let cat = cats.find((c) => c.kind === 'saving' && c.goalId === goalId)?.name
     if (!cat) cat = cats.some((c) => c.name.toLowerCase() === name.toLowerCase()) ? `${name} (saving)` : name
     const txId = uid()
     setData((d) => ({
       ...ensureEnvelope(d, cat, a, { kind: 'saving', goalId }, m),
-      transactions: [...d.transactions, { id: txId, date: dateFor(m), category: cat, merchant: 'Set aside', amount: a, ref: null, note: '', goalId }],
+      transactions: [...d.transactions, { id: txId, date: day, category: cat, merchant: 'Set aside', amount: a, ref: null, note: '', goalId }],
     }))
     say(`Set aside ${fmt0(a)} for ${name} · shows in the ${monthLabel(m)} budget`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== txId) })) })
   }
   // Taking money out: either it was spent on an emergency (the fund just goes down;
   // the expense itself is logged as usual) or it goes back into this month's budget
   // (the month's set-aside entries shrink, so the money is free to give a new job).
-  const takeOut = (goalId, name, amount, how) => {
+  const takeOut = (goalId, name, amount, how, date) => {
     const g = goalId === 'efund' ? fund : goals.find((x) => x.id === goalId)
     let a = Math.min(Math.round(amount * 100) / 100, g?.saved || 0)
     if (!(a > 0)) return
-    if (how === 'spent') { move(goalId, -a, 'Spent on an emergency'); return say(`Took ${fmt0(a)} out of ${name}`) }
+    const day = when(date)
+    if (how === 'spent') { move(goalId, -a, 'Spent on an emergency', day); return say(`Took ${fmt0(a)} out of ${name}`) }
+    const month = day.slice(0, 7) // put back into the budget of the month picked
     const mine = data.transactions.filter((t) => t.goalId === goalId && t.date.startsWith(month)).sort((x, y) => y.date.localeCompare(x.date))
     const room = mine.reduce((s2, t) => s2 + t.amount, 0)
     if (room <= 0) return say(`Nothing was set aside for ${name} in ${monthLabel(month)}, so there is nothing to put back. Use "Spent on an emergency" instead.`)
@@ -1400,6 +1404,28 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
     })
     say(`${fmt0(a)} is back in the ${monthLabel(month)} budget. Give it a job.`, { label: 'Undo', fn: () => setData(before) })
   }
+  // Change the date of a savings move. A budget entry moves to that month's budget
+  // (its envelope there grows, the old month's shrinks); other moves just get the new date.
+  const redate = (h, date) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date === h.date) return
+    const before = data
+    setData((d) => {
+      const fixHist = (x) => ({ ...x, history: (x.history || []).map((e) => (e.id === h.id ? { ...e, date } : e)) })
+      let d2 = h.goalId === 'efund' ? { ...d, fund: fixHist(d.fund) } : { ...d, goals: d.goals.map((x) => (x.id === h.goalId ? fixHist(x) : x)) }
+      if (!h.txId) return d2
+      const t = d2.transactions.find((x) => x.id === h.txId)
+      if (!t) return d2
+      const from = t.date.slice(0, 7), to = date.slice(0, 7)
+      if (from !== to) {
+        d2 = ensureEnvelope(d2, t.category, t.amount, { kind: 'saving', goalId: h.goalId }, to)
+        const p = d2.months[from]
+        if (p) d2 = { ...d2, months: { ...d2.months, [from]: { ...p, categories: p.categories.map((c) => (c.kind === 'saving' && c.goalId === h.goalId ? { ...c, budget: Math.max(0, Math.round(((Number(c.budget) || 0) - t.amount) * 100) / 100) } : c)) } } }
+      }
+      return { ...d2, transactions: d2.transactions.map((x) => (x.id === t.id ? { ...x, date } : x)) }
+    })
+    say(h.txId && date.slice(0, 7) !== h.date.slice(0, 7) ? `Moved to ${new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · now in the ${monthLabel(date.slice(0, 7))} budget` : 'Date changed', { label: 'Undo', fn: () => setData(before) })
+  }
+
   // Fix money that was added before the Plan was linked to the Budget: count it as
   // set aside in the month it was added, so it shows in that month's budget.
   const countInBudget = (h) => {
@@ -1454,15 +1480,15 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
       <p className="-mt-1 text-[13px] text-ink-soft">Baby Step {current + 1} of 7: {STEPS[current].toLowerCase()}</p>
 
       {view === 'savings' && (<>
-      <SavingsTotal data={data} month={month} onFix={countInBudget} />
+      <SavingsTotal data={data} month={month} onFix={countInBudget} onRedate={redate} />
       <GoalCard
         goal={{ ...fund, id: 'efund', name: 'Emergency fund' }}
         note={fund.saved >= fund.target ? 'Starter fund done. Baby Step 2: attack the debts.' : 'Baby Step 1. Keep it in a separate account and only use it for real emergencies.'}
         planned={plannedFor('efund')}
         month={month}
         onMove={(a, note) => move('efund', a, note)}
-        onAdd={(a, fromBudget) => addMoney('efund', 'Emergency fund', a, fromBudget)}
-        onTake={(a, how) => takeOut('efund', 'Emergency fund', a, how)}
+        onAdd={(a, fromBudget, date) => addMoney('efund', 'Emergency fund', a, fromBudget, date)}
+        onTake={(a, how, date) => takeOut('efund', 'Emergency fund', a, how, date)}
         onBudget={(a) => addToBudget('efund', 'Emergency fund', a)}
         onTarget={(t) => setData((d) => ({ ...d, fund: { ...fund, target: t } }))}
       />
@@ -1480,8 +1506,8 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
                 planned={plannedFor(g.id)}
                 month={month}
                 onMove={(a, note) => move(g.id, a, note)}
-                onAdd={(a, fromBudget) => addMoney(g.id, g.name, a, fromBudget)}
-                onTake={(a, how) => takeOut(g.id, g.name, a, how)}
+                onAdd={(a, fromBudget, date) => addMoney(g.id, g.name, a, fromBudget, date)}
+                onTake={(a, how, date) => takeOut(g.id, g.name, a, how, date)}
                 onBudget={(a) => addToBudget(g.id, g.name, a)}
                 onTarget={(t) => setData((d) => ({ ...d, goals: d.goals.map((x) => (x.id === g.id ? { ...x, target: t } : x)) }))}
                 onDelete={() => {
@@ -1621,7 +1647,8 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
 }
 
 /* ---------- all savings together: total, this month, every move ---------- */
-function SavingsTotal({ data, month, onFix, compact = false }) {
+function SavingsTotal({ data, month, onFix, onRedate, compact = false }) {
+  const [editing, setEditing] = useState(null)
   const ledger = savingsLedger(data)
   const total = (data.fund?.saved || 0) + (data.goals || []).reduce((a, g) => a + (g.saved || 0), 0)
   const thisMonth = ledger.filter((h) => h.date.startsWith(month))
@@ -1655,7 +1682,14 @@ function SavingsTotal({ data, month, onFix, compact = false }) {
               return (
                 <li key={h.id} className="px-3 py-2.5">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="min-w-0 truncate"><b>{h.goal}</b> <span className="text-[12px] text-ink-soft">· {new Date(h.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></span>
+                    <span className="min-w-0 truncate"><b>{h.goal}</b>{' '}
+                      {onRedate ? (
+                        editing === h.id
+                          ? <input type="date" autoFocus className="input mt-1 inline-block w-auto py-1 text-[13px]" defaultValue={h.date} aria-label={`New date for ${h.goal} ${fmt0(Math.abs(h.amount))}`}
+                              onChange={(e) => { if (e.target.value) { onRedate(h, e.target.value); setEditing(null) } }} onBlur={() => setEditing(null)} />
+                          : <button onClick={() => setEditing(h.id)} className="inline-flex min-h-[32px] items-center px-1 text-[12px] text-ink-soft underline decoration-dotted underline-offset-2" aria-label={`Change date, now ${h.date}`}>· {new Date(h.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</button>
+                      ) : <span className="text-[12px] text-ink-soft">· {new Date(h.date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>}
+                    </span>
                     <span className={`num shrink-0 font-bold ${h.amount < 0 ? 'text-coral' : ''}`}>{h.amount < 0 ? '−' : '+'}{fmt0(Math.abs(h.amount))}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
@@ -1677,6 +1711,9 @@ function SavingsTotal({ data, month, onFix, compact = false }) {
 /* ---------- one savings goal (or the emergency fund) ---------- */
 function GoalCard({ goal, note, planned, month, onMove, onAdd, onTake, onBudget, onTarget, onDelete }) {
   const [how, setHow] = useState('spent')
+  const [day, setDay] = useState(() => dateFor(month))
+  useEffect(() => setDay(dateFor(month)), [month])
+  const dayMonth = monthLabel(day.slice(0, 7))
   const [mode, setMode] = useState(null) // 'add' | 'take' | 'target' | 'history'
   const [amt, setAmt] = useState('')
   const [fromBudget, setFromBudget] = useState(true)
@@ -1688,8 +1725,8 @@ function GoalCard({ goal, note, planned, month, onMove, onAdd, onTake, onBudget,
   const submit = () => {
     const a = Number(amt)
     if (!(a > 0)) return
-    if (mode === 'add') onAdd(a, fromBudget)
-    if (mode === 'take') onTake(a, how)
+    if (mode === 'add') onAdd(a, fromBudget, day)
+    if (mode === 'take') onTake(a, how, day)
     if (mode === 'target') onTarget(a)
     setAmt(''); setMode(null)
   }
@@ -1715,10 +1752,16 @@ function GoalCard({ goal, note, planned, month, onMove, onAdd, onTake, onBudget,
           <button onClick={submit} className={`min-h-[44px] rounded-xl px-4 font-bold text-white ${mode === 'take' ? 'bg-coral' : 'bg-ink'}`}>{mode === 'add' ? 'Add' : mode === 'take' ? 'Take out' : 'Save'}</button>
         </div>
       ) : null}
+      {(mode === 'add' || mode === 'take') && (
+        <label className="mt-2 flex items-center gap-3 text-[14px]">
+          <span className="w-12 text-ink-soft">Date</span>
+          <input type="date" className="input flex-1" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label={mode === 'add' ? 'Date added' : 'Date taken out'} />
+        </label>
+      )}
       {mode === 'take' && (
         <fieldset className="mt-1 text-[14px]">
           <legend className="sr-only">Why are you taking it out?</legend>
-          {[['spent', 'Spent on an emergency', 'The fund goes down. Log the expense itself as usual.'], ['back', `Put it back into the ${monthLabel(month)} budget`, 'Undoes money set aside this month, so you can use it elsewhere.']].map(([v, t, sub]) => (
+          {[['spent', 'Spent on an emergency', 'The fund goes down. Log the expense itself as usual.'], ['back', `Put it back into the ${dayMonth} budget`, `Undoes money set aside in ${dayMonth}, so you can use it elsewhere.`]].map(([v, t, sub]) => (
             <label key={v} className="flex min-h-[44px] items-start gap-3 py-1">
               <input type="radio" name={`how-${goal.id}`} className="mt-1 h-5 w-5 accent-[#138a8a]" checked={how === v} onChange={() => setHow(v)} />
               <span><span className="block">{t}</span><span className="block text-[12px] text-ink-soft">{sub}</span></span>
@@ -1729,7 +1772,7 @@ function GoalCard({ goal, note, planned, month, onMove, onAdd, onTake, onBudget,
       {mode === 'add' && (
         <label className="mt-1 flex min-h-[44px] items-center gap-3 text-[14px]">
           <input type="checkbox" className="h-5 w-5 accent-[#138a8a]" checked={fromBudget} onChange={(e) => setFromBudget(e.target.checked)} />
-          <span>{fromBudget ? `From the ${monthLabel(month)} budget (shows there)` : 'Money I already had (not from a budget)'}</span>
+          <span>{fromBudget ? `From the ${dayMonth} budget (shows there)` : 'Money I already had (not from a budget)'}</span>
         </label>
       )}
       {mode && mode !== 'history' ? (
