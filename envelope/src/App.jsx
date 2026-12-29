@@ -53,8 +53,9 @@ export function savingsLedger(data) {
   return funds.flatMap((g) => (g.history || []).map((h) => ({ ...h, goalId: g.id, goal: g.name })))
     .sort((a, b) => b.date.localeCompare(a.date) || 0)
 }
+const shortMonth = (date) => new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short' })
 const ledgerKind = (h) =>
-  h.txId ? 'From budget' : h.amount < 0 ? (h.note || 'Taken out') : /already/i.test(h.note || '') ? 'Already had' : 'Not in budget'
+  h.txId ? `In ${shortMonth(h.date)} budget` : h.amount < 0 ? (h.note || 'Taken out') : /already/i.test(h.note || '') ? 'Already had' : 'Not in budget'
 
 // Nudge a backup every 2 weeks once there is real data to lose.
 const needsBackup = (d) => d.transactions.length >= 10 && (!d.lastBackup || (Date.now() - new Date(d.lastBackup + 'T00:00:00')) / 864e5 > 14)
@@ -1392,8 +1393,8 @@ function SavingsTotal({ data, month, onFix, compact = false }) {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className={`text-[12px] ${kind === 'Not in budget' ? 'font-bold text-[#9a6a00]' : 'text-ink-soft'}`}>{kind}</span>
-                    {kind === 'Not in budget' && onFix && (
-                      <button onClick={() => onFix(h)} className="min-h-[40px] shrink-0 rounded-lg border border-ink px-3 text-[13px] font-bold">Count in {new Date(h.date + 'T00:00:00').toLocaleDateString('en-GB', { month: 'short' })} budget</button>
+                    {(kind === 'Not in budget' || kind === 'Already had') && onFix && (
+                      <button onClick={() => onFix(h)} className={`min-h-[40px] shrink-0 rounded-lg px-3 text-[13px] font-bold ${kind === 'Not in budget' ? 'border border-ink' : 'text-reef underline'}`}>Count in {shortMonth(h.date)} budget</button>
                     )}
                   </div>
                 </li>
@@ -1776,7 +1777,7 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
       >
         Delete all data on this device
       </button>
-      <p className="text-center text-[12px] text-ink-soft">EveryMVR · version 16 Dec 2026</p>
+      <p className="text-center text-[12px] text-ink-soft">EveryMVR · version {__BUILD__}</p>
     </section>
   )
 }
