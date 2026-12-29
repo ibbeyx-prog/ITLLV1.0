@@ -36,7 +36,40 @@ body { -webkit-tap-highlight-color: transparent; }
 
 input, select, textarea { font: inherit; color: inherit; }
 
+/* "not planned" share of the month: hatched, not a colour */
+.glance-free { background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--color-ink-soft) 45%, transparent) 3px 4px); }
+
 @layer components {
   .input { display:block; width:100%; border:1px solid var(--color-line); background:#fff; border-radius:12px; padding:10px 12px; }
   .input:focus { outline: 2px solid var(--color-reef); outline-offset: 0; border-color: transparent; }
 }
+
+/* ---------- dark mode ----------
+   Chosen in Settings (System / Light / Dark); App sets data-theme on <html>.
+   The palette is re-stepped for a dark surface rather than inverted: text tokens
+   become light, surfaces become deep teal-black, and filled buttons keep white
+   text on a mid teal so contrast holds. Unlayered rules override utilities. */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --color-ink: #e4f1ef;
+  --color-ink-soft: #a3bfbb;
+  --color-reef: #45c4b8;
+  --color-shallow: #164e49;
+  --color-foam: #0b1b1e;
+  --color-line: #27423f;
+  --color-coral: #ff8168;
+  --color-sun: #f0b43a;
+  --card: #132a2d;
+}
+[data-theme='dark'] .bg-white, [data-theme='dark'] .bg-white\/95, [data-theme='dark'] .bg-white\/60 { background-color: var(--card); }
+[data-theme='dark'] .bg-ink { background-color: #1b6b66; }
+[data-theme='dark'] .bg-reef { background-color: #167a74; }
+[data-theme='dark'] .bg-coral { background-color: #c4432f; }
+[data-theme='dark'] .bg-ink\/40 { background-color: rgb(0 0 0 / .6); }
+[data-theme='dark'] .bg-\[\#fdf3dc\] { background-color: #3a2e10; }
+[data-theme='dark'] .text-\[\#9a6a00\] { color: #f2c25b; }
+[data-theme='dark'] .bg-ink .text-ink, [data-theme='dark'] .bg-ink.text-ink { color: #fff; }
+[data-theme='dark'] .input { background: var(--card); }
+[data-theme='dark'] .tank.low::before { background: #4a3a12; }
+[data-theme='dark'] .tank.over::before { background: #4d221b; }
+[data-theme='dark'] .shadow-sm { box-shadow: none; }

@@ -24,6 +24,7 @@ export default function Insights({ data, month, s, onOpen }) {
       <Headline s={s} month={month} />
       <Split s={s} />
       <ByCategory s={s} onOpen={onOpen} />
+      <VsLastMonth data={data} month={month} s={s} />
       <Daily s={s} month={month} />
       <Weekdays s={s} month={month} />
       <TopShops s={s} />
@@ -125,6 +126,56 @@ function ByCategory({ s, onOpen }) {
                   )}
                 </span>
               </button>
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
+  )
+}
+
+/* This month next to last month, per category. In the current month the
+   comparison stops at the same day of last month, so it is fair mid-month. */
+const LAST = '#9fb3b1'
+function VsLastMonth({ data, month, s }) {
+  const prev = shiftMonth(month, -1)
+  const cur = monthKey()
+  const day = month === cur ? Number(today().slice(8, 10)) : 31
+  const cutoff = `${prev}-${String(Math.min(day, daysInMonth(prev))).padStart(2, '0')}`
+  const savingNames = new Set(Object.values(data.months).flatMap((p) => p.categories.filter((c) => c.kind === 'saving').map((c) => c.name)))
+  const then = {}
+  for (const t of data.transactions) if (t.date.startsWith(prev) && t.date <= cutoff && !savingNames.has(t.category) && !t.goalId) then[t.category] = (then[t.category] || 0) + t.amount
+  if (!Object.keys(then).length) return null
+  const nowBy = {}
+  for (const c of s.cats) if (!c.saving && c.spent > 0) nowBy[c.name] = c.spent
+  const names = [...new Set([...Object.keys(nowBy), ...Object.keys(then)])]
+  const rows = names.map((n) => ({ n, a: nowBy[n] || 0, b: then[n] || 0 })).sort((x, y) => Math.max(y.a, y.b) - Math.max(x.a, x.b)).slice(0, 10)
+  const max = Math.max(...rows.map((r) => Math.max(r.a, r.b)), 1)
+  const totA = Object.values(nowBy).reduce((x, y) => x + y, 0)
+  const totB = Object.values(then).reduce((x, y) => x + y, 0)
+  const diff = totA - totB
+  return (
+    <Card id="vs-last" title={`Compared with ${monthLabel(prev).split(' ')[0]}`} sub={month === cur ? `Up to day ${day} of each month` : 'Whole month'}>
+      <p className="num mb-3 text-[15px]">
+        <b>{fmt0(Math.abs(diff))} {diff > 0 ? 'more' : 'less'}</b> spent than {monthLabel(prev).split(' ')[0]} {month === cur ? 'by this point' : ''} ({fmt0(totA)} vs {fmt0(totB)})
+      </p>
+      <p className="mb-2 flex gap-4 text-[12px] text-ink-soft">
+        <span className="inline-flex items-center gap-1"><span aria-hidden className="h-2 w-3 rounded-sm" style={{ background: REEF }} />{monthLabel(month).split(' ')[0]}</span>
+        <span className="inline-flex items-center gap-1"><span aria-hidden className="h-2 w-3 rounded-sm" style={{ background: LAST }} />{monthLabel(prev).split(' ')[0]}</span>
+      </p>
+      <ul className="flex flex-col gap-3">
+        {rows.map((r) => {
+          const d = r.a - r.b
+          return (
+            <li key={r.n}>
+              <span className="flex items-baseline justify-between gap-2 text-[14px]">
+                <span className="min-w-0 truncate">{r.n}</span>
+                <span className="num shrink-0 text-ink-soft">{Math.abs(d) < 1 ? 'same' : `${d > 0 ? '+' : '−'}${fmt0(Math.abs(d))}`}</span>
+              </span>
+              <span className="mt-1 flex flex-col gap-[2px]" title={`${monthLabel(month)}: ${fmt0(r.a)} · ${monthLabel(prev)}: ${fmt0(r.b)}`}>
+                <span className="block h-2.5 rounded-r-[4px]" style={{ width: `${Math.max(r.a ? 1 : 0, (r.a / max) * 100)}%`, background: REEF }} />
+                <span className="block h-2.5 rounded-r-[4px]" style={{ width: `${Math.max(r.b ? 1 : 0, (r.b / max) * 100)}%`, background: LAST }} />
+              </span>
             </li>
           )
         })}

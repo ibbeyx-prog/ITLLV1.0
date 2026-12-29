@@ -92,6 +92,22 @@ export default function App() {
   const [editing, setEditing] = useState(null) // category name, or '' for new
   const [viewing, setViewing] = useState(null) // category whose details are open
   const [incomeOpen, setIncomeOpen] = useState(false)
+  const [fixing, setFixing] = useState(false)
+  // Theme: System / Light / Dark, kept on this phone only
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem('everymvr-theme') || 'system' } catch { return 'system' } })
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'system' && mq?.matches)
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b1b1e' : '#0b3a40')
+    }
+    apply()
+    try { localStorage.setItem('everymvr-theme', theme) } catch {}
+    mq?.addEventListener?.('change', apply)
+    return () => mq?.removeEventListener?.('change', apply)
+  }, [theme])
+  const [starting, setStarting] = useState(false)
   const [toast, setToast] = useState(null) // { msg, action? }
   const s = useMemo(() => monthSummary(data, month), [data, month])
 
@@ -125,9 +141,10 @@ export default function App() {
         </button>
       )}
       <TopBar month={month} setMonth={setMonth} onSettings={() => setTab(tab === 'settings' ? 'budget' : 'settings')} settingsOn={tab === 'settings'} />
-      {tab === 'budget' ? <Hero month={month} s={s} /> : <h1 className="px-5 pt-1 pb-3 font-display text-[24px] font-bold">{TITLES[tab]}</h1>}
+      {tab === 'budget' ? <Hero month={month} s={s} onFix={() => setFixing(true)} /> : <h1 className="px-5 pt-1 pb-3 font-display text-[24px] font-bold">{TITLES[tab]}</h1>}
 
       <main className="px-4">
+        {tab === 'budget' && <NextMonthCard data={data} month={month} s={s} onOpen={() => setStarting(true)} />}
         {tab === 'budget' && needsBackup(data) && (
           <button onClick={() => setTab('settings')} className="mb-3 flex min-h-[48px] w-full items-center justify-between rounded-2xl border border-sun/60 bg-[#fdf3dc] px-4 text-left text-[14px]">
             <span><b>Back up your data.</b> {data.lastBackup ? `Last backup ${new Date(data.lastBackup + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.` : 'It only lives on this phone.'}</span>
@@ -140,7 +157,7 @@ export default function App() {
         {tab === 'insights' && <Insights data={data} month={month} s={s} onOpen={setViewing} />}
         {tab === 'activity' && <Activity s={s} setData={setData} cats={s.plan.categories} say={say} />}
         {tab === 'plan' && <Plan data={data} setData={setData} month={month} s={s} updatePlan={updatePlan} say={say} />}
-        {tab === 'settings' && <Settings data={data} setData={setData} month={month} s={s} updatePlan={updatePlan} say={say} />}
+        {tab === 'settings' && <Settings data={data} setData={setData} month={month} s={s} updatePlan={updatePlan} say={say} theme={theme} setTheme={setTheme} />}
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-white/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
@@ -160,6 +177,8 @@ export default function App() {
       </nav>
 
       {adding && <AddSheet data={data} setData={setData} updatePlan={updatePlan} month={month} initialText={prefill} onClose={() => { setAdding(false); setPrefill('') }} say={say} />}
+      {starting && <NextMonthSheet data={data} setData={setData} month={month} s={s} onDone={(m) => { setStarting(false); if (m) setMonth(m) }} say={say} />}
+      {fixing && <JobSheet data={data} month={month} s={s} updatePlan={updatePlan} onClose={() => setFixing(false)} say={say} />}
       {incomeOpen && (
         <Sheet title={`Income · ${monthLabel(month)}`} onClose={() => setIncomeOpen(false)}>
           <IncomeEditor s={s} month={month} updatePlan={updatePlan} say={say} />
@@ -229,7 +248,7 @@ function TopBar({ month, setMonth, onSettings, settingsOn }) {
 }
 
 /* ---------- hero (Budget tab only): the one bold moment ---------- */
-function Hero({ month, s }) {
+function Hero({ month, s, onFix }) {
   const hasPlan = s.plan.categories.length > 0
   const dl = daysLeft(month)
   const d = s.daily
@@ -267,11 +286,203 @@ function Hero({ month, s }) {
         <span className="mr-1 align-top text-[18px] font-medium text-ink-soft">MVR</span>{fmt0(big)}
       </p>
       <p className="num mt-1.5 text-[14px] text-ink-soft">{sub}</p>
-      <p className={`mt-3 text-[14px] font-bold ${status.cls}`}>{status.text}</p>
+      {hasPlan && <Glance s={s} />}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <p className={`text-[14px] font-bold ${status.cls}`}>{status.text}</p>
+        {hasPlan && Math.abs(s.unassigned) >= 0.005 && (
+          <button onClick={onFix} className="min-h-[40px] shrink-0 rounded-full bg-ink px-4 text-[14px] font-bold text-white">{s.unassigned > 0 ? 'Give it a job' : 'Fix the plan'}</button>
+        )}
+      </div>
       {hasPlan && d.when === 'now' && (
         <p className="num text-[14px] text-ink-soft">{fmt0(d.everydayLeft)} left for everyday · {dl} {dl === 1 ? 'day' : 'days'} to go</p>
       )}
     </header>
+  )
+}
+
+/* ---------- month at a glance: where this month's income is planned to go ---------- */
+const GLANCE = [
+  { k: 'Bills', c: '#257de0' },
+  { k: 'Everyday', c: '#f47230' },
+  { k: 'Saved', c: '#00b894' },
+]
+function Glance({ s }) {
+  const sum = (f) => s.cats.filter(f).reduce((a, c) => a + (Number(c.budget) || 0), 0)
+  const parts = [sum((c) => c.bill), sum((c) => !c.bill && !c.saving), sum((c) => c.saving)]
+  const free = Math.max(0, s.unassigned)
+  const whole = Math.max(s.income, parts[0] + parts[1] + parts[2]) || 1
+  const rows = [...GLANCE.map((g, i) => ({ ...g, v: parts[i] })), { k: 'Not planned', c: 'transparent', v: free }].filter((r) => r.v > 0)
+  return (
+    <figure className="mt-4" aria-label="Where this month's income is planned to go">
+      <div className="flex h-3 gap-[2px] overflow-hidden rounded-full bg-line/60">
+        {rows.map((r) => (
+          <span key={r.k} title={`${r.k}: ${fmt0(r.v)}`} className={r.k === 'Not planned' ? 'glance-free' : ''} style={{ width: `${(r.v / whole) * 100}%`, background: r.c === 'transparent' ? undefined : r.c }} />
+        ))}
+      </div>
+      <figcaption className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-ink-soft">
+        {rows.map((r) => (
+          <span key={r.k} className="num inline-flex items-center gap-1">
+            <span aria-hidden className={`h-2 w-2 rounded-full ${r.k === 'Not planned' ? 'glance-free border border-ink-soft/40' : ''}`} style={r.k === 'Not planned' ? undefined : { background: r.c }} />
+            {r.k} {fmt0(r.v)}
+          </span>
+        ))}
+      </figcaption>
+    </figure>
+  )
+}
+
+/* ---------- give every rufiyaa a job: suggestions to balance the plan ---------- */
+function JobSheet({ data, month, s, updatePlan, onClose, say }) {
+  const extra = Math.round(s.unassigned * 100) / 100
+  const over = -extra
+  const fund = { target: 15000, saved: 0, ...(data.fund || {}) }
+  const debts = (data.debts || []).filter((d) => d.kind !== 'home' && d.balance > 0).sort((a, b) => a.balance - b.balance)
+  const give = (name, extraProps) => {
+    updatePlan((p) => {
+      const i = p.categories.findIndex((c) => c.name.toLowerCase() === name.toLowerCase())
+      if (i < 0) return { ...p, categories: [...p.categories, { name, budget: extra, ...extraProps }] }
+      return { ...p, categories: p.categories.map((c, j) => (j === i ? { ...c, budget: Math.round(((Number(c.budget) || 0) + extra) * 100) / 100 } : c)) }
+    })
+    say(`Gave ${fmt0(extra)} to ${name}`); onClose()
+  }
+  const trim = (name, amt) => {
+    updatePlan((p) => ({ ...p, categories: p.categories.map((c) => (c.name === name ? { ...c, budget: Math.round(((Number(c.budget) || 0) - amt) * 100) / 100 } : c)) }))
+    say(`Took ${fmt0(amt)} from ${name}`)
+  }
+  const options = []
+  if (extra > 0) {
+    if (fund.saved < fund.target) {
+      const cat = s.cats.find((c) => c.saving && c.goalId === 'efund')?.name || 'Emergency fund'
+      options.push({ t: `Emergency fund`, sub: `Baby Step 1 · ${fmt0(fund.saved)} of ${fmt0(fund.target)} saved`, go: () => give(cat, { kind: 'saving', goalId: 'efund' }), best: true })
+    }
+    if (debts[0]) {
+      const cat = debts[0].category || debts[0].name
+      options.push({ t: `Extra on ${debts[0].name}`, sub: `Smallest debt · ${fmt0(debts[0].balance)} left`, go: () => give(cat, { kind: 'bill' }), best: fund.saved >= fund.target })
+    }
+    for (const g of data.goals || []) if ((g.saved || 0) < g.target) {
+      const cat = s.cats.find((c) => c.saving && c.goalId === g.id)?.name || g.name
+      options.push({ t: g.name, sub: `${fmt0(g.saved || 0)} of ${fmt0(g.target)} saved`, go: () => give(cat, { kind: 'saving', goalId: g.id }) })
+    }
+    for (const c of s.cats.filter((c) => !c.bill && !c.saving && c.left < 0)) options.push({ t: c.name, sub: `Over by ${fmt0(-c.left)}`, go: () => give(c.name) })
+  }
+  const trims = over > 0 ? s.cats.filter((c) => !c.bill && !c.saving && c.budget - Math.max(0, c.spent) > 0.5)
+    .map((c) => ({ c, room: Math.round((c.budget - Math.max(0, c.spent)) * 100) / 100 })).sort((a, b) => b.room - a.room) : []
+  return (
+    <Sheet title={extra > 0 ? `Give ${fmt0(extra)} a job` : `Plan is ${fmt0(over)} over income`} onClose={onClose}>
+      {extra > 0 ? (
+        <>
+          <p className="mb-3 text-[14px] text-ink-soft">Ramsey order: emergency fund first, then the smallest debt. Tap one to put all {fmt0(extra)} there.</p>
+          <ul className="flex flex-col gap-2">
+            {options.map((o) => (
+              <li key={o.t}>
+                <button onClick={o.go} className={`flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-2 text-left ${o.best ? 'border-reef bg-shallow/60' : 'border-line bg-white'}`}>
+                  <span><span className="block font-bold">{o.t}{o.best && <span className="ml-2 text-[12px] font-normal text-reef">suggested</span>}</span><span className="num block text-[13px] text-ink-soft">{o.sub}</span></span>
+                  <span aria-hidden>›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-[13px] text-ink-soft">Or open any category in the budget and raise it yourself.</p>
+        </>
+      ) : (
+        <>
+          <p className="mb-3 text-[14px] text-ink-soft">Take money from categories that still have room. Bills and savings are left alone.</p>
+          <ul className="flex flex-col gap-2">
+            {trims.map(({ c, room }) => {
+              const amt = Math.min(room, Math.round(-s.unassigned * 100) / 100)
+              return (
+                <li key={c.name} className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-line bg-white px-4 py-2">
+                  <span><span className="block font-bold">{c.name}</span><span className="num block text-[13px] text-ink-soft">{fmt0(room)} not spent yet</span></span>
+                  {amt > 0 ? <button onClick={() => trim(c.name, amt)} className="min-h-[44px] rounded-lg border border-ink px-3 text-[14px] font-bold">Take {fmt0(amt)}</button> : <span className="text-reef">✓</span>}
+                </li>
+              )
+            })}
+          </ul>
+          {!trims.length && <p className="text-[14px]">No category has room left. Add income, or lower a bill or saving.</p>}
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+/* ---------- month end: start the next month and give the leftover a job ---------- */
+const leftoverOf = (s) => Math.round((s.cats.filter((c) => !c.bill && !c.saving).reduce((a, c) => a + Math.max(0, c.left), 0) + Math.max(0, s.unassigned)) * 100) / 100
+function NextMonthCard({ data, month, s, onOpen }) {
+  const cur = monthKey()
+  const plan = data.months[month]
+  if (!plan?.categories.length || plan.carried) return null
+  const next = shiftMonth(month, 1)
+  const has = data.months[next]?.categories.length > 0
+  const ended = month < cur
+  // the leftover is only known once the month is over; in its last days, offer to plan the next one
+  if (!(ended || (month === cur && daysLeft(month) <= 5 && !has))) return null
+  const left = ended ? leftoverOf(s) : 0
+  return (
+    <button onClick={onOpen} className="mb-3 flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border border-reef bg-shallow/50 px-4 py-2 text-left">
+      <span>
+        <span className="block font-bold">{has ? `Carry ${monthLabel(month).split(' ')[0]} over` : `Start ${monthLabel(next)}`}</span>
+        <span className="num block text-[13px] text-ink-soft">{left > 0 ? `${fmt0(left)} left over to give a job` : has ? 'Close this month' : 'Copy this plan to next month'}</span>
+      </span>
+      <span aria-hidden>›</span>
+    </button>
+  )
+}
+function NextMonthSheet({ data, setData, month, s, onDone, say }) {
+  const next = shiftMonth(month, 1)
+  const has = data.months[next]?.categories.length > 0
+  const ended = month < monthKey()
+  const left = ended ? leftoverOf(s) : 0
+  const fund = { target: 15000, saved: 0, ...(data.fund || {}) }
+  const debts = (data.debts || []).filter((d) => d.kind !== 'home' && d.balance > 0).sort((a, b) => a.balance - b.balance)
+  const dests = [
+    ...(fund.saved < fund.target ? [{ id: 'efund', t: 'Emergency fund', sub: 'Baby Step 1', cat: { name: s.cats.find((c) => c.goalId === 'efund')?.name || 'Emergency fund', kind: 'saving', goalId: 'efund' } }] : []),
+    ...(debts[0] ? [{ id: 'debt', t: `Extra on ${debts[0].name}`, sub: 'Smallest debt', cat: { name: debts[0].category || debts[0].name, kind: 'bill' } }] : []),
+    ...(data.goals || []).filter((g) => (g.saved || 0) < g.target).map((g) => ({ id: g.id, t: g.name, sub: 'Savings goal', cat: { name: s.cats.find((c) => c.goalId === g.id)?.name || g.name, kind: 'saving', goalId: g.id } })),
+    { id: 'none', t: 'Decide later', sub: `Shows as money to give a job in ${monthLabel(next)}`, cat: null },
+  ]
+  const [dest, setDest] = useState(dests[0].id)
+  const go = () => {
+    const pick = dests.find((x) => x.id === dest)
+    setData((d) => {
+      const src = d.months[month]
+      let plan = d.months[next]?.categories.length ? { ...d.months[next] } : {
+        incomes: incomeList(src).filter((i) => !/^left over/i.test(i.source)).map((i) => ({ ...i, id: uid(), date: '' })),
+        categories: src.categories.map((c) => ({ ...c })),
+      }
+      if (left > 0) {
+        plan = { ...plan, incomes: [...incomeList(plan), { id: uid(), source: `Left over from ${monthLabel(month)}`, amount: left, date: '' }] }
+        delete plan.income
+        if (pick?.cat) {
+          const i = plan.categories.findIndex((c) => c.name.toLowerCase() === pick.cat.name.toLowerCase())
+          plan.categories = i < 0 ? [...plan.categories, { ...pick.cat, budget: left }]
+            : plan.categories.map((c, j) => (j === i ? { ...c, budget: Math.round(((Number(c.budget) || 0) + left) * 100) / 100 } : c))
+        }
+      }
+      return { ...d, months: { ...d.months, [month]: ended ? { ...src, carried: true } : src, [next]: plan } }
+    })
+    say(`${has ? '' : `${monthLabel(next)} is planned. `}${left > 0 ? `${fmt0(left)} carried over${pick?.cat ? ` to ${pick.cat.name}` : ''}.` : ''}`.trim())
+    onDone(next)
+  }
+  return (
+    <Sheet title={has ? `Close ${monthLabel(month)}` : `Start ${monthLabel(next)}`} onClose={() => onDone(null)}>
+      {!has && <p className="mb-3 text-[14px]">Copies this month's income and categories to {monthLabel(next)}. You can change anything after.</p>}
+      {left > 0 ? (
+        <>
+          <p className="num mb-2 text-[14px]"><b>{fmt0(left)}</b> was not spent in {monthLabel(month)}. Where should it go?</p>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="sr-only">Where should the leftover go</legend>
+            {dests.map((x, i) => (
+              <label key={x.id} className={`flex min-h-[56px] items-center gap-3 rounded-xl border px-4 py-2 ${dest === x.id ? 'border-reef bg-shallow/50' : 'border-line bg-white'}`}>
+                <input type="radio" name="dest" className="h-5 w-5 accent-[#138a8a]" checked={dest === x.id} onChange={() => setDest(x.id)} />
+                <span><span className="block font-bold">{x.t}{i === 0 && x.id !== 'none' && <span className="ml-2 text-[12px] font-normal text-reef">Ramsey pick</span>}</span><span className="block text-[13px] text-ink-soft">{x.sub}</span></span>
+              </label>
+            ))}
+          </fieldset>
+          <p className="mt-2 text-[12px] text-ink-soft">It is added to {monthLabel(next)} as income ("Left over from {monthLabel(month)}") and given that job.</p>
+        </>
+      ) : <p className="mb-2 text-[14px] text-ink-soft">{ended ? 'Nothing left over this month.' : `Once ${monthLabel(month)} ends, you can carry what's left over into ${monthLabel(next)}.`}</p>}
+      <button onClick={go} className="mt-4 min-h-[48px] w-full rounded-xl bg-ink font-bold text-white">{has ? 'Carry over' : `Start ${monthLabel(next)}`}</button>
+    </Sheet>
   )
 }
 
@@ -669,6 +880,27 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
     setWarn(otp && !found.length ? 'That looks like a one-time password, not a payment. Only paste messages that say "was processed" – and never share OTPs.' : '')
   }
   useEffect(() => { if (initialText) read(initialText) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // If the phone has already allowed clipboard reading, pick up a copied bank SMS by itself.
+  useEffect(() => {
+    if (initialText || !navigator.permissions?.query || !navigator.clipboard?.readText) return
+    navigator.permissions.query({ name: 'clipboard-read' }).then((p) => {
+      if (p.state !== 'granted') return
+      navigator.clipboard.readText().then((t) => { if (/was processed/i.test(t)) read(t) }).catch(() => {})
+    }).catch(() => {})
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Shops you use most (last 2 months): one tap fills shop, category and the usual amount.
+  const usual = useMemo(() => {
+    const since = shiftMonth(month, -1)
+    const by = {}
+    for (const t of data.transactions) {
+      if (t.date < since || !t.merchant || /^(entered (manually|by hand)|set aside|loan payment)$/i.test(t.merchant) || t.goalId || t.debtId) continue
+      const k = t.merchant
+      by[k] ||= { merchant: k, n: 0, last: t }
+      by[k].n++
+      if (t.date >= by[k].last.date) by[k].last = t
+    }
+    return Object.values(by).filter((x) => catNames.includes(x.last.category)).sort((a, b) => b.n - a.n).slice(0, 8)
+  }, [data.transactions, month]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pasteClipboard = async () => {
     try {
@@ -789,6 +1021,20 @@ function AddSheet({ data, setData, updatePlan, month, onClose, say, initialText 
         <IncomeEditor s={monthSummary(data, month)} month={month} updatePlan={updatePlan} say={say} />
       ) : (
         <>
+          {usual.length > 0 && (
+            <div className="mb-3">
+              <span className="mb-1 block text-[13px] text-ink-soft">Your usual shops</span>
+              <div className="flex flex-wrap gap-2">
+                {usual.map((u) => (
+                  <button key={u.merchant} onClick={() => setManual({ ...manual, merchant: u.merchant, category: u.last.category, parts: [], amount: manual.amount || String(u.last.amount) })}
+                    aria-pressed={manual.merchant === u.merchant}
+                    className={`min-h-[40px] max-w-full truncate rounded-full border px-3 text-[14px] ${manual.merchant === u.merchant ? 'border-ink bg-ink font-bold text-white' : 'border-line bg-white'}`}>
+                    {u.merchant.length > 22 ? u.merchant.slice(0, 21) + '…' : u.merchant}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <Field label="Amount (MVR)"><input maxLength={14} className="input num" inputMode="decimal" value={manual.amount} onChange={(e) => setManual({ ...manual, amount: e.target.value })} /></Field>
           <div className="mb-3">
             <span className="mb-1 block text-[13px] text-ink-soft">Category</span>
@@ -1102,6 +1348,8 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
   const goals = data.goals || []
   const debts = [...(data.debts || [])].filter((d) => d.kind !== 'home' && d.balance > 0).sort((a, b) => a.balance - b.balance)
   const homes = (data.debts || []).filter((d) => d.kind === 'home' && d.balance > 0)
+  const sections = [['savings', 'Savings'], ['debts', 'Debts'], ...(homes.length ? [['home', 'Home']] : [])]
+  const [view, setView] = useState('savings')
   const current = fund.saved < fund.target ? 0 : debts.length ? 1 : 2
   const [newDebt, setNewDebt] = useState({ name: '', balance: '', payment: '', home: false })
   const [openDebt, setOpenDebt] = useState(null)
@@ -1197,6 +1445,15 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
 
   return (
     <section className="flex flex-col gap-4">
+      <div role="tablist" aria-label="Plan sections" className="grid rounded-xl bg-line/50 p-1 text-[14px]" style={{ gridTemplateColumns: `repeat(${sections.length}, 1fr)` }}>
+        {sections.map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={view === id} onClick={() => setView(id)}
+            className={`min-h-[44px] rounded-lg ${view === id ? 'bg-white font-bold shadow-sm' : 'text-ink-soft'}`}>{label}</button>
+        ))}
+      </div>
+      <p className="-mt-1 text-[13px] text-ink-soft">Baby Step {current + 1} of 7: {STEPS[current].toLowerCase()}</p>
+
+      {view === 'savings' && (<>
       <SavingsTotal data={data} month={month} onFix={countInBudget} />
       <GoalCard
         goal={{ ...fund, id: 'efund', name: 'Emergency fund' }}
@@ -1261,6 +1518,8 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
         )}
       </div>
 
+      </>)}
+      {view === 'debts' && (<>
       <div className="rounded-2xl border border-line bg-white p-4">
         <h2 className="font-display text-lg font-bold">Debt snowball</h2>
         <p className="num text-ink-soft">{debts.length ? `${fmt0(totalDebt)} left across ${debts.length} ${debts.length === 1 ? 'debt' : 'debts'}. Smallest first; when one is gone, its payment rolls into the next.` : 'No debts listed. Add one below, or celebrate.'}</p>
@@ -1314,6 +1573,22 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
         </details>
       </div>
 
+      <details className="rounded-2xl border border-line bg-white">
+        <summary className="flex min-h-[48px] cursor-pointer flex-col justify-center px-4 py-2">
+          <span className="font-display font-bold">Baby Steps</span>
+          <span className="text-[13px] text-ink-soft">You are on step {current + 1} of 7: {STEPS[current].toLowerCase()}</span>
+        </summary>
+        <ol className="border-t border-line">
+          {STEPS.map((t, i) => (
+            <li key={i} className={`flex gap-3 border-b border-line px-4 py-3 last:border-0 ${i === current ? 'bg-shallow/60' : ''} ${i < current ? 'text-ink-soft line-through decoration-reef/60' : ''}`}>
+              <span className="num w-5 font-display font-bold text-reef">{i + 1}</span>
+              <span className={i === current ? 'font-bold' : ''}>{t}{i === current && <span className="ml-2 text-[12px] font-normal text-reef">you are here</span>}</span>
+            </li>
+          ))}
+        </ol>
+      </details>
+      </>)}
+      {view === 'home' && (<>
       {homes.map((h) => {
         const left = h.payment ? Math.ceil(h.balance / h.payment) : null
         const start = h.start && h.start > monthKey() ? h.start : monthKey()
@@ -1340,20 +1615,7 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
         )
       })}
 
-      <details className="rounded-2xl border border-line bg-white">
-        <summary className="flex min-h-[48px] cursor-pointer flex-col justify-center px-4 py-2">
-          <span className="font-display font-bold">Baby Steps</span>
-          <span className="text-[13px] text-ink-soft">You are on step {current + 1} of 7: {STEPS[current].toLowerCase()}</span>
-        </summary>
-        <ol className="border-t border-line">
-          {STEPS.map((t, i) => (
-            <li key={i} className={`flex gap-3 border-b border-line px-4 py-3 last:border-0 ${i === current ? 'bg-shallow/60' : ''} ${i < current ? 'text-ink-soft line-through decoration-reef/60' : ''}`}>
-              <span className="num w-5 font-display font-bold text-reef">{i + 1}</span>
-              <span className={i === current ? 'font-bold' : ''}>{t}{i === current && <span className="ml-2 text-[12px] font-normal text-reef">you are here</span>}</span>
-            </li>
-          ))}
-        </ol>
-      </details>
+      </>)}
     </section>
   )
 }
@@ -1706,7 +1968,7 @@ function IncomeEditor({ s, month, updatePlan, say }) {
 }
 
 /* ---------- settings ---------- */
-function Settings({ data, setData, month, s, updatePlan, say }) {
+function Settings({ data, setData, month, s, updatePlan, say, theme, setTheme }) {
   const fileRef = useRef(null)
   const [target, setTarget] = useState(String(data.fund?.target || 15000))
 
@@ -1738,6 +2000,14 @@ function Settings({ data, setData, month, s, updatePlan, say }) {
 
   return (
     <section className="flex flex-col gap-4">
+      <div className="rounded-2xl border border-line bg-white p-4">
+        <h2 className="mb-2 font-display text-lg font-bold">Look</h2>
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 rounded-xl bg-foam p-1 text-[14px]">
+          {[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => (
+            <button key={v} role="radio" aria-checked={theme === v} onClick={() => setTheme(v)} className={`min-h-[44px] rounded-lg ${theme === v ? 'bg-white font-bold shadow-sm' : 'text-ink-soft'}`}>{l}</button>
+          ))}
+        </div>
+      </div>
       <div className="rounded-2xl border border-line bg-white p-4">
         <h2 className="mb-2 font-display text-lg font-bold">Income for {monthLabel(month)}</h2>
         <IncomeEditor s={s} month={month} updatePlan={updatePlan} say={say} />

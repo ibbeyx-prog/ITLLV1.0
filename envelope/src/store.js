@@ -64,6 +64,7 @@ export function sanitizeData(raw) {
       ...(Number(p.income) ? { income: cleanAmount(p.income) } : {}),
       ...(Array.isArray(p.incomes) ? { incomes: p.incomes.slice(0, 50).map((i) => ({ id: id(i?.id), source: cleanText(i?.source, 40), amount: cleanAmount(i?.amount), date: DATE.test(i?.date) ? i.date : '' })) } : {}),
       categories: arr(p.categories).slice(0, 100).map(category),
+      ...(p.carried === true ? { carried: true } : {}),
     }
   }
   const transactions = arr(j.transactions).slice(0, 50000).filter((t) => DATE.test(t?.date)).map((t) => ({
