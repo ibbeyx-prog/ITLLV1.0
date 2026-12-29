@@ -5,6 +5,13 @@ import '@fontsource/atkinson-hyperlegible/400.css'
 import '@fontsource/atkinson-hyperlegible/700.css'
 import '@fontsource-variable/bricolage-grotesque/opsz.css'
 import './index.css'
+
+// Apply the saved theme before the first paint, so dark mode doesn't flash light.
+try {
+  const t = localStorage.getItem('everymvr-theme') || 'system'
+  const dark = t === 'dark' || (t === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+} catch {}
 import App from './App.jsx'
 
 createRoot(document.getElementById('root')).render(<App />)
