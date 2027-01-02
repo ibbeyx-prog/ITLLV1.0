@@ -547,7 +547,7 @@ function Budget({ data, month, s, updatePlan, onEdit, onOpen, onIncome, onSetAsi
           </h2>
           <div className="-mt-1 mb-2"><SavingsTotal data={data} month={month} compact /></div>
           <ul className="flex flex-col gap-2">
-            {savings.map((c) => <SavingRow key={c.name} c={c} goal={c.goalId === 'efund' ? { ...(data.fund || {}), name: 'Emergency fund' } : (data.goals || []).find((g) => g.id === c.goalId)} onOpen={onOpen} onSetAside={onSetAside} />)}
+            {savings.map((c) => <SavingRow key={c.name} c={c} month={month} goal={c.goalId === 'efund' ? { ...(data.fund || {}), name: 'Emergency fund' } : (data.goals || []).find((g) => g.id === c.goalId)} onOpen={onOpen} onSetAside={onSetAside} />)}
             {unbudgeted.map((g) => (
               <li key={g.id} className="rounded-2xl border border-dashed border-line bg-white px-4 py-3">
                 <div className="flex items-baseline justify-between gap-2">
@@ -654,8 +654,10 @@ function BillRow({ c, onOpen }) {
   )
 }
 
-function SavingRow({ c, goal, onOpen, onSetAside }) {
+function SavingRow({ c, goal, month, onOpen, onSetAside }) {
   const left = Math.max(0, c.budget - c.spent)
+  // money taken back out of the fund this month, so "set aside" doesn't look like a duplicate
+  const takenOut = (goal?.history || []).filter((h) => h.amount < 0 && h.date.startsWith(month)).reduce((a, h) => a - h.amount, 0)
   const pct = goal && goal.target > 0 ? Math.min(100, ((goal.saved || 0) / goal.target) * 100) : 0
   return (
     <li className="rounded-2xl border border-line bg-white px-4 py-3">
@@ -663,8 +665,11 @@ function SavingRow({ c, goal, onOpen, onSetAside }) {
         <span className="min-w-0 flex-1">
           <span className="block truncate font-bold">{c.name}</span>
           <span className="num block text-[13px] text-ink-soft">
-            {goal ? `${fmt0(goal.saved || 0)} of ${fmt0(goal.target || 0)} in the goal` : 'Not linked to a goal'}
+            {goal ? `${fmt0(Math.max(0, goal.saved || 0))} of ${fmt0(goal.target || 0)} in the fund now` : 'Not linked to a goal'}
           </span>
+          {takenOut > 0 && (
+            <span className="num block text-[13px] text-[#9a6a00]">{fmt0(c.spent)} set aside this month, {fmt0(takenOut)} taken out again. Keep both: they are separate steps.</span>
+          )}
         </span>
         <span className="num text-right font-display text-lg font-bold">
           {left > 0 ? fmt0(left) : '✓'}
@@ -1170,9 +1175,21 @@ function TxRow({ t, open, onToggle, cats, setData, say, showCategory = true, sho
           <button
             className="rounded-lg border border-coral px-3 text-sm text-coral"
             onClick={() => {
-              // loans and goals linked to this entry are put back automatically
-              setData((d) => ({ ...d, transactions: d.transactions.filter((x) => x.id !== t.id) }))
-              say(`Deleted ${fmt(t.amount)}`, { label: 'Undo', fn: () => setData((d) => ({ ...d, transactions: [...d.transactions, t] })) })
+              // Loans and goals linked to this entry are put back automatically. If money from
+              // a "Set aside" was already taken out of its fund, deleting it would push the fund
+              // below zero, so the fund is balanced back to 0 instead (and Undo restores everything).
+              const snap = setData.peek()
+              const plan = snap.months[t.date.slice(0, 7)]
+              const goalId = t.goalId || plan?.categories.find((c) => c.kind === 'saving' && c.name === t.category)?.goalId
+              const g = !goalId ? null : goalId === 'efund' ? { ...(snap.fund || {}), name: 'Emergency fund' } : (snap.goals || []).find((x) => x.id === goalId)
+              const short = g ? Math.round((t.amount - Math.max(0, g.saved || 0)) * 100) / 100 : 0
+              const fundName = g?.name || 'the fund'
+              if (short > 0.004 && !window.confirm(`${fmt0(short)} of this was already taken out of ${fundName}.\n\nThe "Set aside" and the "Taken out" are two separate steps, not a duplicate. Deleting the set-aside will not bring that money back; ${fundName} will show 0.\n\nDelete anyway?`)) return
+              setData((d) => {
+                const out = { ...d, transactions: d.transactions.filter((x) => x.id !== t.id) }
+                return short > 0.004 ? moveGoal(out, goalId, short, 'Balanced: set-aside deleted after money was taken out') : out
+              })
+              say(short > 0.004 ? `Deleted. ${fmt0(short)} of it had already been taken out of ${fundName}, so it now shows 0.` : `Deleted ${fmt(t.amount)}`, { label: 'Undo', fn: () => snap && setData(snap) })
             }}
           >
             Delete
@@ -1650,7 +1667,7 @@ function Plan({ data, setData, month, s, updatePlan, say }) {
 function SavingsTotal({ data, month, onFix, onRedate, compact = false }) {
   const [editing, setEditing] = useState(null)
   const ledger = savingsLedger(data)
-  const total = (data.fund?.saved || 0) + (data.goals || []).reduce((a, g) => a + (g.saved || 0), 0)
+  const total = Math.max(0, data.fund?.saved || 0) + (data.goals || []).reduce((a, g) => a + Math.max(0, g.saved || 0), 0)
   const thisMonth = ledger.filter((h) => h.date.startsWith(month))
   const added = thisMonth.filter((h) => h.amount > 0).reduce((a, h) => a + h.amount, 0)
   const taken = thisMonth.filter((h) => h.amount < 0).reduce((a, h) => a - h.amount, 0)
@@ -1717,7 +1734,7 @@ function GoalCard({ goal, note, planned, month, onMove, onAdd, onTake, onBudget,
   const [mode, setMode] = useState(null) // 'add' | 'take' | 'target' | 'history'
   const [amt, setAmt] = useState('')
   const [fromBudget, setFromBudget] = useState(true)
-  const saved = goal.saved || 0
+  const saved = Math.max(0, goal.saved || 0)
   const pct = goal.target > 0 ? Math.min(100, (saved / goal.target) * 100) : 0
   const done = goal.target > 0 && saved >= goal.target
   const monthly = goalMonthly(goal)
