@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 const KEY = 'envelope-budget-v1'
 
@@ -173,6 +173,10 @@ export function useStore() {
   const [data, setRaw] = useState(load)
   // Every change is re-checked before it is kept, so bad input can never be stored.
   const setData = useCallback((v) => setRaw((prev) => tidy(typeof v === 'function' ? v(prev) : v)), [])
+  // setData.peek() reads the current data right away (for messages that depend on it)
+  const ref = useRef(data)
+  ref.current = data
+  setData.peek = () => ref.current
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(data)) } catch {}
   }, [data])
